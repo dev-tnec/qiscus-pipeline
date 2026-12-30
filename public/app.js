@@ -61,6 +61,10 @@ const els = {
   pageTitle: document.getElementById('pageTitle'),
   pageSub: document.getElementById('pageSub'),
   pipelineViews: document.getElementById('pipelineViews'),
+  sidebar: document.getElementById('sidebar'),
+  menuToggle: document.getElementById('menuToggle'),
+  sidebarClose: document.getElementById('sidebarClose'),
+  sidebarBackdrop: document.getElementById('sidebarBackdrop'),
   kpiRow: document.getElementById('kpiRow'),
   viewCount: document.getElementById('viewCount'),
   syncPill: document.getElementById('syncPill'),
@@ -921,8 +925,26 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+function openMenu() {
+  els.sidebar.classList.add('is-open');
+  els.sidebarBackdrop.hidden = false;
+  els.menuToggle.setAttribute('aria-expanded', 'true');
+}
+function closeMenu() {
+  els.sidebar.classList.remove('is-open');
+  els.sidebarBackdrop.hidden = true;
+  els.menuToggle.setAttribute('aria-expanded', 'false');
+}
+els.menuToggle.addEventListener('click', () => {
+  if (els.sidebar.classList.contains('is-open')) closeMenu(); else openMenu();
+});
+els.sidebarClose.addEventListener('click', closeMenu);
+els.sidebarBackdrop.addEventListener('click', closeMenu);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('resize', () => { if (window.innerWidth > 920) closeMenu(); });
+
 els.sideLinks.forEach((link, index) => {
-  link.addEventListener('click', () => setView(link.dataset.viewLink));
+  link.addEventListener('click', () => { setView(link.dataset.viewLink); closeMenu(); });
   link.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
@@ -930,6 +952,7 @@ els.sideLinks.forEach((link, index) => {
     const next = els.sideLinks[(index + dir + els.sideLinks.length) % els.sideLinks.length];
     next.focus();
     setView(next.dataset.viewLink);
+    closeMenu();
   });
 });
 els.viewSwitchBtns.forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.viewTarget)));
