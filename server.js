@@ -61,6 +61,7 @@ const CHANNEL_NAMES = new Map([
 const STAGES = ['untagged', 'baru', 'konsultasi', 'closing'];
 const TAG_REFRESH_MS = Number(env.TAG_REFRESH_MS || 1800000);
 const TAG_MAP_REFRESH_MS = Number(env.TAG_MAP_REFRESH_MS || 300000);
+const AGENT_REFRESH_MS = Number(env.AGENT_REFRESH_MS || 1800000);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -413,6 +414,36 @@ async function loadChannels() {
   } catch (err) {
     console.error('channel load skipped:', err.message);
   }
+}
+
+const AGENT_NAMES = new Map();
+let lastAgentLoadAt = 0;
+let agentLoadPromise = null;
+
+async function loadAgents() {
+  if (agentLoadPromise) return agentLoadPromise;
+  agentLoadPromise = (async () => {
+    try {
+      for (let page = 1; page <= 20; page++) {
+        const j = await qiscusGet('/api/v2/admin/agents', { limit: 100, page }, { retries: 1 });
+        const agents = j.data?.agents || [];
+        for (const a of agents) {
+          const name = String(a.name || '').trim();
+          if (!name) continue;
+          for (const key of [a.email, a.sdk_email]) {
+            if (key) AGENT_NAMES.set(String(key).toLowerCase(), name);
+          }
+        }
+        if (!agents.length || page >= (j.meta?.total_page || 1)) break;
+      }
+      lastAgentLoadAt = Date.now();
+    } catch (err) {
+      console.error('agent load skipped:', err.message);
+    } finally {
+      agentLoadPromise = null;
+    }
+  })();
+  return agentLoadPromise;
 }
 
 async function setSyncState(key, value) {
@@ -915,16 +946,26 @@ async function listConversations(query) {
 function cleanAgentName(raw) {
   const s = String(raw || '');
   const idx = s.indexOf('_');
-  return idx > 0 && idx < 16 && s.slice(idx + 1).includes('@') ? s.slice(idx + 1) : s;
+  const stripped = idx > 0 && idx < 16 && s.slice(idx + 1).includes('@') ? s.slice(idx + 1) : s;
+  return AGENT_NAMES.get(s.toLowerCase()) || AGENT_NAMES.get(stripped.toLowerCase()) || stripped;
 }
 
 async function getOverview(query = {}) {
+  if (!AGENT_NAMES.size) await loadAgents();
   const f = buildFilters(query);
   if (query.agent) {
     const p = `$${f.params.length + 1}`;
-    f.params.push(String(query.agent).trim());
-    const cond = `last_message_sender_type IN ('agent', 'admin') AND regexp_replace(COALESCE(last_message_sender, ''), '^[^_]{1,15}_', '') = ${p}`;
-    f.sql = f.sql ? `${f.sql} AND ${cond}` : `WHERE ${cond}`;
+    const agentName = String(query.agent).trim();
+    const ids = [...AGENT_NAMES.entries()].filter(([, name]) => name === agentName).map(([key]) => key);
+    if (ids.length) {
+      f.params.push(ids);
+      const cond = `last_message_sender_type IN ('agent', 'admin') AND (lower(last_message_sender) = ANY(${p}) OR regexp_replace(lower(COALESCE(last_message_sender, '')), '^[^_]{1,15}_', '') = ANY(${p}))`;
+      f.sql = f.sql ? `${f.sql} AND ${cond}` : `WHERE ${cond}`;
+    } else {
+      f.params.push(agentName);
+      const cond = `last_message_sender_type IN ('agent', 'admin') AND regexp_replace(COALESCE(last_message_sender, ''), '^[^_]{1,15}_', '') = ${p}`;
+      f.sql = f.sql ? `${f.sql} AND ${cond}` : `WHERE ${cond}`;
+    }
   }
   const where = (extra) => (f.sql ? `${f.sql} AND ${extra}` : `WHERE ${extra}`);
   const convRes = await pool.query(`
@@ -1347,6 +1388,9 @@ async function pollLoop() {
   if (Date.now() - lastTagMapAt > TAG_MAP_REFRESH_MS && !tagMapSyncing) {
     syncTagMap().catch((err) => console.error('tag map poll failed:', err.message));
   }
+  if (Date.now() - lastAgentLoadAt > AGENT_REFRESH_MS && !agentLoadPromise) {
+    loadAgents().catch((err) => console.error('agent poll failed:', err.message));
+  }
   const failed = lastSyncResult && lastSyncResult.ok === false;
   const delay = failed ? Math.min(SYNC_INTERVAL_MS * 3, 600000) : SYNC_INTERVAL_MS;
   setTimeout(pollLoop, delay).unref();
@@ -1354,6 +1398,7 @@ async function pollLoop() {
 
 async function start() {
   await initSchema();
+  loadAgents().catch((err) => console.error('agent load failed:', err.message));
   server.listen(PORT, () => {
     console.log(`Qiscus pipeline dashboard listening on http://localhost:${PORT}`);
   });
