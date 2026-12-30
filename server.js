@@ -399,10 +399,19 @@ async function qiscusGet(pathname, params = {}, options = {}) {
   throw new Error('Qiscus request failed');
 }
 
+let QISCUS_APP_CODE = env.QISCUS_APP_CODE || '';
+const ANALYTICS_BASE = 'https://multichannel-api.qiscus.com';
+const FRT_CACHE_MS = 5 * 60 * 1000;
+const frtCache = new Map();
+const frtPending = new Map();
+let analyticsToken = null;
+
 async function loadChannels() {
   try {
     const j = await qiscusGet('/api/v2/channels', {}, { retries: 1 });
     const data = j.data || {};
+    const qch = (data.qiscus_channels || []).find((ch) => ch && ch.app_code);
+    if (qch) QISCUS_APP_CODE = qch.app_code;
     for (const key of ['wa_channels', 'qiscus_channels', 'fb_channels', 'ig_channels', 'line_channels', 'custom_channels']) {
       for (const ch of data[key] || []) {
         if (ch.id && ch.name) CHANNEL_NAMES.set(Number(ch.id), ch.name);
@@ -414,6 +423,115 @@ async function loadChannels() {
   } catch (err) {
     console.error('channel load skipped:', err.message);
   }
+}
+
+async function getAnalyticsToken() {
+  if (analyticsToken && Date.now() - analyticsToken.at < 10 * 60 * 1000) return analyticsToken;
+  if (!QISCUS_APP_CODE) await loadChannels();
+  if (!QISCUS_APP_CODE) throw new Error('Qiscus app code missing');
+  const url = new URL(ANALYTICS_BASE + '/api/v1/analytics');
+  url.searchParams.set('app_code', QISCUS_APP_CODE);
+  url.searchParams.set('type', 'agent-performance');
+  const res = await fetch(url, {
+    headers: { 'Qiscus-App-Id': QISCUS_APP_ID, 'Qiscus-Secret-Key': QISCUS_SECRET_KEY, Accept: 'application/json' },
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!res.ok) throw new Error(`Qiscus analytics ${res.status}`);
+  const j = await res.json();
+  const signed = j?.data?.analytics_url;
+  if (!signed) throw new Error('Qiscus analytics URL missing');
+  const u = new URL(signed);
+  analyticsToken = { origin: u.origin, token: u.pathname.split('/').pop(), at: Date.now() };
+  return analyticsToken;
+}
+
+async function queryAnalyticsCard(auth, dashcardId, cardId, params, singleDate) {
+  const qs = new URLSearchParams({ parameters: JSON.stringify(params), single_date: singleDate });
+  const url = `${auth.origin}/api/embed/dashboard/${auth.token}/dashcard/${dashcardId}/card/${cardId}?${qs}`;
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(60000) });
+  if (!res.ok) throw new Error(`Qiscus analytics card ${res.status}`);
+  const j = await res.json();
+  return j?.data?.rows || [];
+}
+
+function jakartaDate(offsetDays = 0) {
+  const now = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(now);
+}
+
+function formatAnalyticsDay(iso) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+function frtRange(query) {
+  const fromRaw = /^\d{4}-\d{2}-\d{2}$/.test(String(query.from || '')) ? String(query.from) : '';
+  const toRaw = /^\d{4}-\d{2}-\d{2}$/.test(String(query.to || '')) ? String(query.to) : '';
+  const today = jakartaDate();
+  let dateValue;
+  let label;
+  if (fromRaw && toRaw) {
+    dateValue = `${fromRaw}~${toRaw}`;
+    label = `${formatAnalyticsDay(fromRaw)} to ${formatAnalyticsDay(toRaw)}`;
+  } else if (fromRaw) {
+    dateValue = `${fromRaw}~${today}`;
+    label = `${formatAnalyticsDay(fromRaw)} to today`;
+  } else if (toRaw) {
+    dateValue = `2024-01-01~${toRaw}`;
+    label = `Up to ${formatAnalyticsDay(toRaw)}`;
+  } else {
+    dateValue = 'thismonth';
+    label = 'This month';
+  }
+  return {
+    params: { timezone_from_utc: '7', date_filter: dateValue, date: dateValue, division: null },
+    label,
+    singleDate: today,
+  };
+}
+
+async function getQiscusFrt(query = {}) {
+  const range = frtRange(query);
+  const key = range.params.date_filter;
+  const cached = frtCache.get(key);
+  if (cached && Date.now() - cached.at < FRT_CACHE_MS) return cached.data;
+  if (frtPending.has(key)) return frtPending.get(key);
+  const promise = (async () => {
+    try {
+      const auth = await getAnalyticsToken();
+      const [frtRows, countRows] = await Promise.all([
+        queryAnalyticsCard(auth, 1581, 314, range.params, range.singleDate),
+        queryAnalyticsCard(auth, 3373, 165, range.params, range.singleDate),
+      ]);
+      const counts = new Map(countRows.map((r) => [String(r[0] || '').trim().toLowerCase(), Number(r[2]) || 0]));
+      const agents = frtRows.map((r) => {
+        const name = String(r[0] || '').trim();
+        const seconds = Number(r[2]);
+        return {
+          name,
+          division: r[1] || null,
+          seconds: Number.isFinite(seconds) ? Math.round(seconds) : null,
+          display: r[3] || null,
+          rooms: counts.get(name.toLowerCase()) || 0,
+        };
+      }).filter((a) => a.name && a.seconds !== null);
+      const weighted = agents.filter((a) => a.rooms > 0);
+      const weightTotal = weighted.reduce((sum, a) => sum + a.rooms, 0);
+      const avgSeconds = weightTotal
+        ? Math.round(weighted.reduce((sum, a) => sum + a.seconds * a.rooms, 0) / weightTotal)
+        : null;
+      const result = { agents, avgSeconds, timeframe: range.label, dateFilter: range.params.date_filter, fetchedAt: new Date().toISOString() };
+      frtCache.set(key, { at: Date.now(), data: result });
+      return result;
+    } catch (err) {
+      console.error('Qiscus FRT fetch skipped:', err.message);
+      return { agents: [], avgSeconds: null, timeframe: range.label, error: err.message };
+    } finally {
+      frtPending.delete(key);
+    }
+  })();
+  frtPending.set(key, promise);
+  return promise;
 }
 
 const AGENT_NAMES = new Map();
@@ -952,6 +1070,7 @@ function cleanAgentName(raw) {
 
 async function getOverview(query = {}) {
   if (!AGENT_NAMES.size) await loadAgents();
+  const frtPromise = getQiscusFrt(query);
   const f = buildFilters(query);
   if (query.agent) {
     const p = `$${f.params.length + 1}`;
@@ -1015,6 +1134,7 @@ async function getOverview(query = {}) {
   const syncRes = await pool.query(`SELECT key, value FROM sync_state WHERE key IN ('last_sync', 'last_error')`);
   const sync = Object.fromEntries(syncRes.rows.map((r) => [r.key, r]));
   const handledTotal = agents.reduce((sum, a) => sum + a.handled, 0);
+  const frt = await frtPromise;
 
   return {
     summary: {
@@ -1026,6 +1146,7 @@ async function getOverview(query = {}) {
     stages,
     agents,
     channels: channelRes.rows,
+    frt,
     lastSync: sync.last_sync?.value || null,
     lastError: sync.last_error?.value || '',
   };

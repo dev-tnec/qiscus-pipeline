@@ -466,11 +466,17 @@ function renderOverview() {
   const closing = stages.closing || 0;
   const handledTotal = summary.handledTotal || 0;
   const maxHandled = Math.max(1, ...agents.map((a) => a.handled || 0));
+  const frt = o.frt || {};
+  const frtByName = new Map((frt.agents || []).map((a) => [String(a.name || '').trim().toLowerCase(), a]));
+  const selectedAgent = state.filters.agent || '';
+  const selectedFrt = selectedAgent ? frtByName.get(selectedAgent.trim().toLowerCase()) : null;
+  const avgFrt = selectedAgent ? (selectedFrt?.seconds ?? null) : (frt.avgSeconds ?? null);
+  const frtSub = frt.error ? 'Qiscus Analytics unavailable' : `${frt.timeframe || 'This month'}, ${selectedAgent || 'all agents'}`;
 
   const kpis = [
     { label: 'Total leads', value: formatNumber(summary.total_leads), sub: `${formatNumber(totalRooms)} conversations`, tone: 'teal', seed: 1 },
     { label: 'Handled rooms', value: formatNumber(handledTotal), sub: `${formatNumber(agents.length)} active agents`, tone: 'blue', seed: 2 },
-    { label: 'Avg reply time', value: formatDuration(summary.avgLagSec), sub: `${formatNumber(summary.lagSamples || 0)} reply samples`, tone: 'orange', seed: 3 },
+    { label: 'Avg first response', value: avgFrt !== null ? formatDuration(avgFrt) : '--', sub: frtSub, tone: 'orange', seed: 3 },
     { label: 'Waiting now', value: formatNumber(waiting), sub: `${formatNumber(closing)} in closing stage`, tone: 'purple', seed: 4 },
   ];
 
@@ -480,13 +486,16 @@ function renderOverview() {
       const handled = a.handled || 0;
       const active = Math.max(0, handled - (a.closing || 0));
       const width = Math.round((handled / maxHandled) * 100);
+      const frtAgent = frtByName.get(String(name).trim().toLowerCase());
+      const frtText = frtAgent && frtAgent.seconds !== null ? formatDuration(frtAgent.seconds) : '--';
+      const subline = frtAgent?.division || '';
       return `<tr class="ov-agent-row">
         <td>
           <div class="lead-cell">
             <span class="deal-avatar ${avatarClass(name)}" aria-hidden="true">${escapeHtml(initialsOf(String(name).split('@')[0].replace(/[._-]+/g, ' ')))}</span>
             <div class="lead-text">
               <p class="lead-name ov-agent-name" title="${escapeHtml(name)}">${escapeHtml(name)}</p>
-              <p class="lead-sub">${formatNumber(a.lag_samples || 0)} reply samples</p>
+              ${subline ? `<p class="lead-sub">${escapeHtml(subline)}</p>` : ''}
             </div>
           </div>
         </td>
@@ -499,7 +508,7 @@ function renderOverview() {
         <td>${formatNumber(active)}</td>
         <td>${formatNumber(a.waiting || 0)}</td>
         <td>${formatNumber(a.closing || 0)}</td>
-        <td>${escapeHtml(formatDuration(a.avg_lag_sec))}</td>
+        <td>${escapeHtml(frtText)}</td>
         <td>${escapeHtml(timeAgo(a.last_activity))}</td>
       </tr>`;
     }).join('')
@@ -542,12 +551,12 @@ function renderOverview() {
               <p class="ov-card-sub">Rooms grouped by the agent who sent the last message</p>
             </div>
           </header>
-          <p class="ov-note">Avg reply time is approximate: last agent message minus last customer message, for rooms ending with an agent reply.</p>
+          <p class="ov-note">First response time from Qiscus Analytics: average time from room assignment to the agent's first reply, by assignment date (${escapeHtml(frt.timeframe || 'This month')}).</p>
           <div class="table-wrap" role="region" aria-label="Agent workload" tabindex="0">
             <table>
-              <caption class="sr-only">Agent workload and response time</caption>
+              <caption class="sr-only">Agent workload and first response time</caption>
               <thead>
-                <tr><th>Agent</th><th>Handled</th><th>Active</th><th>Waiting</th><th>Closing</th><th>Avg reply</th><th>Last activity</th></tr>
+                <tr><th>Agent</th><th>Handled</th><th>Active</th><th>Waiting</th><th>Closing</th><th>First response</th><th>Last activity</th></tr>
               </thead>
               <tbody>${agentRows}</tbody>
             </table>
