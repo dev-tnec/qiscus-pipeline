@@ -1,0 +1,950 @@
+const STAGES = [
+  { key: 'untagged', label: 'Untagged', note: 'No stage tag yet' },
+  { key: 'baru', label: 'Baru', note: 'New leads' },
+  { key: 'konsultasi', label: 'Konsultasi', note: 'In consultation' },
+  { key: 'closing', label: 'Closing', note: 'Closed deals' },
+];
+const LEAD_TYPES = ['B2B', 'B2C'];
+const LEAD_TEMPS = ['Hot', 'Warm', 'Cold'];
+const BRANCHES = ['Pare', 'Medan', 'Jogja', 'Online'];
+const OTHER_TAGS = ['Program Lain', 'Anomali'];
+const CLASSIFIED_TAGS = new Set([...STAGES.map((s) => s.key), ...LEAD_TYPES, ...LEAD_TEMPS, ...BRANCHES, ...OTHER_TAGS].map((t) => t.toLowerCase()));
+
+function jakartaMonth() {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
+}
+
+const state = {
+  view: 'kanban',
+  filters: { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' },
+  data: null,
+  loading: false,
+  error: null,
+  requestId: 0,
+  live: { state: 'connecting', text: 'Connecting' },
+  detailRoom: null,
+  detailData: null,
+  dragRoom: null,
+  suppressClick: false,
+  db: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
+  cal: { month: jakartaMonth(), data: null, loading: false, error: null, requestId: 0 },
+};
+
+const els = {
+  sideStages: document.getElementById('sideStages'),
+  liveCard: document.getElementById('liveCard'),
+  liveText: document.getElementById('liveText'),
+  liveSub: document.getElementById('liveSub'),
+  resolvedShare: document.getElementById('resolvedShare'),
+  resolvedCount: document.getElementById('resolvedCount'),
+  activeCount: document.getElementById('activeCount'),
+  stageBar: document.getElementById('stageBar'),
+  syncBtn: document.getElementById('syncBtn'),
+  syncBtnText: document.getElementById('syncBtnText'),
+  q: document.getElementById('q'),
+  category: document.getElementById('category'),
+  leadType: document.getElementById('leadType'),
+  leads: document.getElementById('leads'),
+  branch: document.getElementById('branch'),
+  otherTag: document.getElementById('otherTag'),
+  channel: document.getElementById('channel'),
+  dateFrom: document.getElementById('dateFrom'),
+  dateTo: document.getElementById('dateTo'),
+  clearFilters: document.getElementById('clearFilters'),
+  kpiRow: document.getElementById('kpiRow'),
+  viewCount: document.getElementById('viewCount'),
+  syncPill: document.getElementById('syncPill'),
+  syncPillText: document.getElementById('syncPillText'),
+  viewMeta: document.getElementById('viewMeta'),
+  viewRoot: document.getElementById('viewRoot'),
+  sideLinks: [...document.querySelectorAll('[data-view-link]')],
+  viewSwitchBtns: [...document.querySelectorAll('[data-view-target]')],
+  detailDialog: document.getElementById('detailDialog'),
+  detailMeta: document.getElementById('detailMeta'),
+  detailBody: document.getElementById('detailBody'),
+  closeDialog: document.getElementById('closeDialog'),
+};
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatNumber(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+function formatDateTime(iso) {
+  if (!iso) return 'No activity';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'No activity';
+  return new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta',
+  }).format(d);
+}
+
+function formatShortDateTime(iso) {
+  if (!iso) return 'No activity';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'No activity';
+  return new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta',
+  }).format(d);
+}
+
+function timeAgo(iso) {
+  if (!iso) return 'No activity';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'No activity';
+  const diff = Math.max(0, Date.now() - d.getTime());
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return 'just now';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  if (day < 7) return `${day}d ago`;
+  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' }).format(d);
+}
+
+function stageLabel(stage) {
+  return (STAGES.find((s) => s.key === stage) || { label: stage }).label;
+}
+
+function channelLabel(c) {
+  if (c.channel_name) return c.channel_name;
+  if (c.source === 'wa') return 'WhatsApp';
+  return c.source || 'Unknown channel';
+}
+
+function senderLabel(c) {
+  if (c.last_message_sender_type === 'agent' && /@qismo\.com$/i.test(c.last_message_sender || '')) return 'Agent';
+  return c.last_message_sender || '';
+}
+
+function messagePreview(c) {
+  if (c.last_message) return c.last_message;
+  if (c.notes) return 'Qiscus note: ' + c.notes;
+  if (c.dashboard_notes) return 'Dashboard note: ' + c.dashboard_notes;
+  return 'No message preview';
+}
+
+function tagChips(c) {
+  const tags = Array.isArray(c.tags) ? c.tags : [];
+  const dash = new Set((Array.isArray(c.dashboard_tags) ? c.dashboard_tags : []).map((t) => t.toLowerCase()));
+  return tags.map((t) => `<span class="chip chip-tag${dash.has(t.toLowerCase()) ? ' chip-tag-native' : ''}">${escapeHtml(t)}</span>`).join('');
+}
+
+function initialsOf(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  const first = parts[0][0] || '';
+  const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
+  return (first + last).toUpperCase().slice(0, 2);
+}
+
+function avatarClass(name) {
+  let h = 0;
+  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return 'av-' + (h % 6);
+}
+
+function filtersQuery() {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(state.filters)) {
+    if (v) p.set(k, v);
+  }
+  return p;
+}
+
+async function fetchJson(url, options) {
+  const res = await fetch(url, options);
+  let body = null;
+  try { body = await res.json(); } catch { body = null; }
+  if (!res.ok) throw new Error(body?.error || `Request failed with ${res.status}`);
+  return body;
+}
+
+function stageOptions(selected) {
+  return STAGES.map((s) => `<option value="${s.key}"${s.key === selected ? ' selected' : ''}>${escapeHtml(s.label)}</option>`).join('');
+}
+
+async function loadDashboard({ silent = false } = {}) {
+  const id = ++state.requestId;
+  state.loading = true;
+  if (!silent && !state.data) {
+    els.viewRoot.innerHTML = '<p class="view-loading">Loading pipeline from Neon...</p>';
+    els.viewMeta.innerHTML = '<span>Loading conversations...</span>';
+  } else if (!silent) {
+    els.viewMeta.innerHTML = '<span>Updating...</span>';
+  }
+  try {
+    const qs = filtersQuery().toString();
+    const data = await fetchJson('/api/dashboard' + (qs ? '?' + qs : ''));
+    if (id !== state.requestId) return;
+    state.data = data;
+    state.error = null;
+    state.loading = false;
+    renderChrome();
+    if (state.view === 'kanban') renderKanban();
+    else if (state.view === 'database') await loadDatabase();
+    else if (state.view === 'calendar') await loadCalendar();
+  } catch (err) {
+    if (id !== state.requestId) return;
+    state.loading = false;
+    state.error = err.message;
+    if (!state.data) {
+      els.viewRoot.innerHTML = `<div class="view-error">Could not load the pipeline. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-dashboard>Retry</button></div>`;
+      els.viewMeta.innerHTML = '<span class="meta-error">Dashboard data failed to load.</span>';
+    } else {
+      renderMeta(`<span class="meta-error">Refresh failed: ${escapeHtml(err.message)}</span>`);
+    }
+  }
+}
+
+function renderChrome() {
+  const d = state.data;
+  if (!d) return;
+  const counts = d.stageCounts || {};
+  const filtered = d.filteredTotal || 0;
+  const totalAll = d.total || filtered;
+  const resolved = d.resolvedCount ?? 0;
+  const active = Math.max(0, totalAll - resolved);
+  const share = totalAll ? Math.round((resolved / totalAll) * 100) : 0;
+
+  els.sideStages.innerHTML = STAGES.map((stage) => `<div class="side-stage">
+    <span class="side-stage-label"><span class="stage-dot" data-stage="${stage.key}" aria-hidden="true"></span>${escapeHtml(stage.label)}</span>
+    <span class="side-stage-count">${formatNumber(counts[stage.key] || 0)}</span>
+  </div>`).join('');
+
+  els.resolvedShare.textContent = `${share}%`;
+  els.resolvedCount.textContent = formatNumber(resolved);
+  els.activeCount.textContent = formatNumber(active);
+  const ticks = STAGES.filter((s) => (counts[s.key] || 0) > 0)
+    .map((s) => `<span style="flex:${counts[s.key]} 1 0;background:var(--stage-${s.key})" title="${escapeHtml(s.label)}: ${formatNumber(counts[s.key])}"></span>`)
+    .join('');
+  els.stageBar.innerHTML = ticks || '<span style="flex:1;background:var(--sidebar-line)"></span>';
+
+  const syncSub = d.lastSync ? formatDateTime(d.lastSync) : 'Waiting for first sync';
+  const dotPattern = (seed) => {
+    let html = '';
+    for (let col = 0; col < 7; col++) {
+      const height = 1 + ((seed * 5 + col * 3 + ((seed * col) % 4)) % 4);
+      for (let row = 0; row < 4; row++) {
+        const on = row >= 4 - height;
+        const delay = on ? ` style="animation-delay:${col * 110 + row * 45}ms"` : '';
+        html += `<span class="kpi-dot${on ? '' : ' is-off'}"${delay}></span>`;
+      }
+    }
+    return html;
+  };
+  const arrowIcon = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M8 6h6v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const untagged = d.untaggedCount || 0;
+  const tagged = Math.max(0, filtered - untagged);
+  const kpis = [
+    { label: 'Total conversations', value: formatNumber(d.total), sub: untagged ? `${formatNumber(untagged)} untagged` : 'Synced live from Qiscus', tone: 'teal', seed: 1 },
+    { label: 'Active pipeline', value: formatNumber(tagged), sub: 'Tagged across three stages', tone: 'blue', seed: 2 },
+    { label: 'Resolved', value: formatNumber(resolved), sub: `${share}% of all conversations`, tone: 'orange', seed: 3 },
+    { label: 'Last sync', value: d.lastSync ? timeAgo(d.lastSync) : 'Pending', sub: syncSub, tone: 'purple', seed: 4 },
+  ];
+  els.kpiRow.innerHTML = kpis.map((k) => `<article class="kpi-card" data-tone="${k.tone}">
+    <div class="kpi-head">
+      <p class="kpi-label">${escapeHtml(k.label)}</p>
+      <span class="kpi-arrow" aria-hidden="true">${arrowIcon}</span>
+    </div>
+    <p class="kpi-value">${escapeHtml(k.value)}</p>
+    <div class="kpi-foot">
+      <p class="kpi-sub">${escapeHtml(k.sub)}</p>
+      <span class="kpi-dots" aria-hidden="true">${dotPattern(k.seed)}</span>
+    </div>
+  </article>`).join('');
+
+  if (els.liveSub) {
+    const err = String(d.lastError || '');
+    els.liveSub.textContent = err
+      ? (/429|rate limit/i.test(err) ? 'Qiscus rate limited, retry scheduled' : err)
+      : 'Polling unresolved rooms every 60s';
+  }
+
+  const fill = (el, options, current, placeholder) => {
+    const html = [`<option value="">${escapeHtml(placeholder)}</option>`];
+    for (const opt of options) {
+      const value = String(opt.value);
+      html.push(`<option value="${escapeHtml(value)}"${value === current ? ' selected' : ''}>${escapeHtml(opt.label)}</option>`);
+    }
+    el.innerHTML = html.join('');
+  };
+  const tagCounts = new Map((d.tags || []).map((t) => [String(t.tag).toLowerCase(), t.n]));
+  const tagOpt = (name) => ({ value: name, label: `${name} (${tagCounts.get(name.toLowerCase()) || 0})` });
+  const extraTags = (d.tags || []).map((t) => String(t.tag)).filter((name) => !CLASSIFIED_TAGS.has(name.toLowerCase()));
+  const otherTags = [...new Set([...OTHER_TAGS, ...extraTags])].map(tagOpt);
+  fill(els.category, (d.categories || []).map((c) => ({ value: c.category, label: `${c.category} (${c.n})` })), state.filters.category, 'All categories');
+  fill(els.leadType, LEAD_TYPES.map(tagOpt), state.filters.lead_type, 'All lead types');
+  fill(els.leads, LEAD_TEMPS.map(tagOpt), state.filters.leads, 'All leads');
+  fill(els.branch, BRANCHES.map(tagOpt), state.filters.branch, 'All branches');
+  fill(els.otherTag, otherTags, state.filters.other_tag, 'All other tags');
+  fill(els.channel, (d.channels || []).map((c) => ({ value: c.channel, label: `${c.channel} (${c.n})` })), state.filters.channel, 'All channels');
+}
+
+function renderMeta(extra = '') {
+  const d = state.data;
+  if (!d) return;
+  const bits = [];
+  if (d.filteredTotal !== d.total) bits.push(`<strong>${formatNumber(d.filteredTotal)}</strong> of ${formatNumber(d.total)} conversations match`);
+  else bits.push(`<strong>${formatNumber(d.total)}</strong> conversations`);
+  bits.push(d.lastSync ? `Last sync ${escapeHtml(formatDateTime(d.lastSync))}` : 'No sync yet');
+  if (d.lastError) bits.push(`<span class="meta-error">${escapeHtml(/429|rate limit/i.test(d.lastError) ? 'Qiscus rate limited, retry scheduled' : d.lastError)}</span>`);
+  if (extra) bits.push(extra);
+  els.viewMeta.innerHTML = bits.map((b) => `<span>${b}</span>`).join('');
+}
+
+function renderCard(c) {
+  const roomId = escapeHtml(c.room_id);
+  const channel = channelLabel(c);
+  const category = c.category || 'General';
+  const senderType = c.last_message_sender_type;
+  const senderPrefix = senderType === 'agent' ? 'Agent' : senderType === 'customer' ? 'Customer' : 'Sender';
+  const senderName = senderLabel(c);
+  const sender = senderName ? `${senderPrefix}: ${escapeHtml(senderName)}` : escapeHtml(channel);
+  const name = c.customer_name || 'Unknown customer';
+  const tagsHtml = `<div class="deal-tags"><span class="chip chip-category" data-cat="${escapeHtml(category)}">${escapeHtml(category)}</span>${tagChips(c)}</div>`;
+  return `<article class="deal-card" draggable="true" tabindex="0" data-room="${roomId}" data-stage="${escapeHtml(c.stage)}" aria-label="Room ${roomId}, ${escapeHtml(name)}, ${escapeHtml(stageLabel(c.stage))}. Press Enter to open.">
+    ${tagsHtml}
+    <h3 class="deal-name">${escapeHtml(name)}</h3>
+    <p class="deal-meta"><span class="meta-dot" aria-hidden="true"></span><span class="deal-channel">${escapeHtml(channel)}</span><span class="deal-room">#${roomId}</span></p>
+    <p class="deal-msg">${escapeHtml(messagePreview(c))}</p>
+    <div class="deal-foot">
+      <span class="deal-avatar ${avatarClass(name)}" aria-hidden="true">${escapeHtml(initialsOf(name))}</span>
+      <span class="deal-time">${escapeHtml(timeAgo(c.last_message_at || c.updated_at))}</span>
+      <label>
+        <span class="sr-only">Move room ${roomId} to stage</span>
+        <select class="stage-select" data-room="${roomId}">${stageOptions(c.stage)}</select>
+      </label>
+    </div>
+    <p class="sr-only">${sender}</p>
+  </article>`;
+}
+
+function renderKanban() {
+  const d = state.data;
+  if (!d) return;
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-kanban');
+  const board = STAGES.map((stage) => {
+    const cards = d.cards?.[stage.key] || [];
+    const count = d.stageCounts?.[stage.key] || 0;
+    const cardsHtml = cards.length
+      ? cards.map(renderCard).join('')
+      : '<p class="col-empty">No chats here. Drop a card to move it into this stage.</p>';
+    return `<section class="board-col" data-stage="${stage.key}" aria-label="${escapeHtml(stage.label)} stage">
+      <header class="col-head">
+        <h2 class="col-title"><span class="stage-dot" data-stage="${stage.key}" aria-hidden="true"></span>${escapeHtml(stage.label)}</h2>
+        <span class="col-count">${formatNumber(count)}</span>
+      </header>
+      <p class="col-sub">${escapeHtml(stage.note)}</p>
+      <div class="col-cards">${cardsHtml}</div>
+    </section>`;
+  }).join('');
+  els.viewRoot.innerHTML = `<div class="board" id="board">${board}</div>`;
+  els.viewCount.textContent = `${formatNumber(d.filteredTotal)} rooms`;
+  renderMeta('Drag cards between columns or use the stage menu. Click a card to open it. Each column shows the 50 most recent.');
+}
+
+async function loadDatabase() {
+  const id = ++state.db.requestId;
+  state.db.loading = true;
+  if (!state.db.items.length) {
+    els.viewRoot.innerHTML = '<p class="view-loading">Loading conversations...</p>';
+    renderMeta('Database view loads 50 rows per page.');
+  }
+  try {
+    const p = filtersQuery();
+    p.set('page', state.db.page);
+    p.set('limit', state.db.limit);
+    const data = await fetchJson('/api/conversations?' + p.toString());
+    if (id !== state.db.requestId) return;
+    state.db = { ...state.db, items: data.items || [], total: data.total || 0, pages: data.pages || 1, page: data.page || 1, loading: false, error: null };
+    renderDatabase();
+  } catch (err) {
+    if (id !== state.db.requestId) return;
+    state.db.loading = false;
+    state.db.error = err.message;
+    els.viewRoot.innerHTML = `<div class="view-error">Could not load the database view. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-db>Retry</button></div>`;
+    renderMeta('Database view failed to load.');
+  }
+}
+
+function renderDatabase() {
+  const db = state.db;
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-database');
+  els.viewCount.textContent = `${formatNumber(db.total)} rooms`;
+  if (!db.items.length) {
+    els.viewRoot.innerHTML = '<p class="empty">No conversations match these filters.</p>';
+    renderMeta('Database view shows 50 rows per page.');
+    return;
+  }
+  const rows = db.items.map((c) => {
+    const roomId = escapeHtml(c.room_id);
+    return `<tr class="db-row" data-room="${roomId}">
+      <td class="db-room">#${roomId}</td>
+      <td>${escapeHtml(c.customer_name || 'Unknown customer')}</td>
+      <td>${escapeHtml(channelLabel(c))}</td>
+      <td>
+        <label>
+          <span class="sr-only">Move room ${roomId} to stage</span>
+          <select class="db-stage" data-room="${roomId}">${stageOptions(c.stage)}</select>
+        </label>
+      </td>
+      <td>${escapeHtml(c.category || 'General')}</td>
+      <td><div class="db-tags">${tagChips(c) || '<span class="muted">No tags</span>'}</div></td>
+      <td class="db-msg">${escapeHtml(messagePreview(c))}</td>
+      <td>${escapeHtml(formatShortDateTime(c.last_message_at || c.updated_at))}</td>
+    </tr>`;
+  }).join('');
+  const start = (db.page - 1) * db.limit + 1;
+  const end = Math.min(db.total, db.page * db.limit);
+  els.viewRoot.innerHTML = `
+    <div class="db-view">
+      <div class="table-wrap" role="region" aria-label="Conversation database" tabindex="0">
+        <table>
+          <caption class="sr-only">Conversation database</caption>
+          <thead>
+            <tr><th>Room</th><th>Customer</th><th>Channel</th><th>Stage</th><th>Category</th><th>Tags</th><th>Last message</th><th>Activity</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span>Showing ${formatNumber(start)} to ${formatNumber(end)} of ${formatNumber(db.total)} conversations. Page ${db.page} of ${db.pages}.</span>
+        <span>
+          <button class="btn btn-small" type="button" data-db-page="prev"${db.page <= 1 ? ' disabled' : ''}>Previous</button>
+          <button class="btn btn-small" type="button" data-db-page="next"${db.page >= db.pages ? ' disabled' : ''}>Next</button>
+        </span>
+      </div>
+    </div>`;
+  renderMeta('Change the stage menu in any row to move that conversation.');
+}
+
+async function loadCalendar() {
+  const id = ++state.cal.requestId;
+  state.cal.loading = true;
+  if (!state.cal.data) {
+    els.viewRoot.innerHTML = '<p class="view-loading">Loading calendar...</p>';
+    renderMeta('Calendar view groups conversations by last activity date.');
+  }
+  try {
+    const p = filtersQuery();
+    p.set('month', state.cal.month);
+    const data = await fetchJson('/api/calendar?' + p.toString());
+    if (id !== state.cal.requestId) return;
+    state.cal.data = data;
+    state.cal.loading = false;
+    state.cal.error = null;
+    renderCalendar();
+  } catch (err) {
+    if (id !== state.cal.requestId) return;
+    state.cal.loading = false;
+    state.cal.error = err.message;
+    els.viewRoot.innerHTML = `<div class="view-error">Could not load the calendar view. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-cal>Retry</button></div>`;
+    renderMeta('Calendar view failed to load.');
+  }
+}
+
+function monthLabel(month) {
+  const [y, m] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, 1)));
+}
+
+function shiftMonth(month, delta) {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function renderCalendar() {
+  const cal = state.cal;
+  const data = cal.data;
+  const month = data?.month || cal.month;
+  const [year, monthIndex] = month.split('-').map(Number);
+  const days = data?.days || {};
+  const todayKey = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const first = new Date(Date.UTC(year, monthIndex - 1, 1));
+  const startOffset = (first.getUTCDay() + 6) % 7;
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(Date.UTC(year, monthIndex - 1, 1 - startOffset + i));
+    const key = d.toISOString().slice(0, 10);
+    const inMonth = d.getUTCMonth() === monthIndex - 1;
+    const day = days[key];
+    const total = day?.total || 0;
+    const items = day?.items || [];
+    const chips = items.map((c) => `<button class="cal-chip" type="button" data-view="${escapeHtml(c.room_id)}" data-stage="${escapeHtml(c.stage)}" title="Room ${escapeHtml(c.room_id)}: ${escapeHtml(c.customer_name || 'Unknown customer')}, ${escapeHtml(stageLabel(c.stage))}">
+        <span class="stage-dot" data-stage="${escapeHtml(c.stage)}" aria-hidden="true"></span><span class="cal-chip-name">${escapeHtml(c.customer_name || 'Room ' + c.room_id)}</span>
+      </button>`).join('');
+    const more = total > items.length ? `<span class="cal-more">+${formatNumber(total - items.length)} more</span>` : '';
+    cells.push(`<div class="cal-day${inMonth ? '' : ' is-out'}${key === todayKey ? ' is-today' : ''}">
+      <div class="cal-day-head"><span>${d.getUTCDate()}</span>${total ? `<span class="cal-day-total">${formatNumber(total)}</span>` : ''}</div>
+      <div class="cal-chips">${chips}</div>
+      ${more}
+    </div>`);
+  }
+  const legend = STAGES.map((s) => `<span><span class="stage-dot" data-stage="${s.key}" aria-hidden="true"></span>${escapeHtml(s.label)}</span>`).join('');
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-calendar');
+  els.viewRoot.innerHTML = `
+    <div class="cal-view">
+      <div class="cal-head">
+        <h2 class="cal-title">${escapeHtml(monthLabel(month))}</h2>
+        <div class="cal-legend" aria-label="Stage colors">${legend}</div>
+        <div class="cal-nav">
+          <button class="btn btn-small" type="button" data-cal-nav="prev" aria-label="Previous month">Previous</button>
+          <button class="btn btn-small" type="button" data-cal-nav="today">This month</button>
+          <button class="btn btn-small" type="button" data-cal-nav="next" aria-label="Next month">Next</button>
+        </div>
+      </div>
+      <div class="cal-scroll">
+        <div class="cal-grid">
+          ${weekdays.map((w) => `<div class="cal-weekday">${w}</div>`).join('')}
+          ${cells.join('')}
+        </div>
+      </div>
+    </div>`;
+  els.viewCount.textContent = `${formatNumber(data?.total || 0)} in ${monthLabel(month)}`;
+  renderMeta('Grouped by last activity date in Asia/Jakarta. Each day shows up to 2 chats.');
+}
+
+function setView(view) {
+  if (!['kanban', 'database', 'calendar'].includes(view) || state.view === view) return;
+  state.view = view;
+  els.sideLinks.forEach((link) => {
+    const active = link.dataset.viewLink === view;
+    link.classList.toggle('is-active', active);
+    link.setAttribute('aria-selected', String(active));
+    link.tabIndex = active ? 0 : -1;
+  });
+  els.viewSwitchBtns.forEach((btn) => {
+    const active = btn.dataset.viewTarget === view;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-' + view);
+  if (!state.data) return;
+  if (view === 'kanban') renderKanban();
+  else if (view === 'database') loadDatabase();
+  else if (view === 'calendar') loadCalendar();
+}
+
+async function moveCard(roomId, stage) {
+  if (!STAGES.some((s) => s.key === stage)) return;
+  const d = state.data;
+  let card = null;
+  let oldStage = null;
+  if (d?.cards) {
+    for (const [st, list] of Object.entries(d.cards)) {
+      const idx = list.findIndex((c) => String(c.room_id) === String(roomId));
+      if (idx >= 0) { card = list[idx]; oldStage = st; list.splice(idx, 1); break; }
+    }
+  }
+  if (card && oldStage === stage) return;
+  if (card) {
+    card.stage = stage;
+    card.manual_stage = stage;
+    if (!d.cards[stage]) d.cards[stage] = [];
+    d.cards[stage].unshift(card);
+    if (d.stageCounts) {
+      d.stageCounts[oldStage] = Math.max(0, (d.stageCounts[oldStage] || 0) - 1);
+      d.stageCounts[stage] = (d.stageCounts[stage] || 0) + 1;
+    }
+    if (state.view === 'kanban') {
+      renderChrome();
+      renderKanban();
+    }
+  }
+  try {
+    await fetchJson(`/api/conversations/${encodeURIComponent(roomId)}/stage`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stage }),
+    });
+    if (state.view === 'database') {
+      loadDatabase();
+      loadDashboard({ silent: true });
+    } else {
+      loadDashboard({ silent: true });
+    }
+  } catch (err) {
+    renderMeta(`<span class="meta-error">Move failed: ${escapeHtml(err.message)}</span>`);
+    loadDashboard({ silent: true });
+  }
+}
+
+async function openDetail(roomId) {
+  state.detailRoom = roomId;
+  els.detailMeta.textContent = `Room ${roomId}`;
+  els.detailBody.innerHTML = '<p class="empty">Loading conversation detail...</p>';
+  if (!els.detailDialog.open) els.detailDialog.showModal();
+  try {
+    const data = await fetchJson('/api/conversations/' + encodeURIComponent(roomId));
+    state.detailData = data;
+    renderDetail(data);
+  } catch (err) {
+    els.detailBody.innerHTML = `<p class="empty">Could not load this conversation. ${escapeHtml(err.message)}</p><p><button class="btn btn-small" type="button" data-retry-detail>Retry</button></p>`;
+  }
+}
+
+function setDetailStatus(text, isError = false) {
+  const el = document.getElementById('detailStatus');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('is-error', isError);
+}
+
+async function saveMeta(patch) {
+  const roomId = state.detailRoom;
+  if (!roomId) return;
+  try {
+    const res = await fetchJson(`/api/conversations/${encodeURIComponent(roomId)}/meta`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (state.detailData) {
+      state.detailData = { ...state.detailData, conversation: res.conversation };
+      renderDetail(state.detailData, 'Saved');
+    }
+    loadDashboard({ silent: true });
+  } catch (err) {
+    setDetailStatus('Save failed: ' + err.message, true);
+  }
+}
+
+function renderDetail(data, statusText = '') {
+  state.detailData = data;
+  const c = data.conversation;
+  const qiscusTags = Array.isArray(c.qiscus_tags) ? c.qiscus_tags : [];
+  const dashTags = Array.isArray(c.dashboard_tags) ? c.dashboard_tags : [];
+  const messages = data.messages || [];
+  const msgsHtml = messages.length
+    ? messages.map((m) => `<article class="msg-item">
+        <p class="msg-meta">${escapeHtml(m.direction || 'message')} · ${escapeHtml(m.sender_name || m.sender_email || 'Unknown sender')} · ${escapeHtml(formatDateTime(m.created_at || m.received_at))}</p>
+        <p class="msg-text">${escapeHtml(m.text || '(no text)')}</p>
+      </article>`).join('')
+    : '<p class="empty">No message bodies stored yet. The room row is current; message bodies arrive from Qiscus webhooks.</p>';
+  const qiscusTagsHtml = qiscusTags.length
+    ? qiscusTags.map((t) => `<span class="chip chip-tag">${escapeHtml(t)}</span>`).join('')
+    : '<span class="tag-empty">No Qiscus tags</span>';
+  const dashTagsHtml = dashTags.length
+    ? dashTags.map((t, i) => `<span class="chip chip-tag chip-tag-native">${escapeHtml(t)}<button class="tag-remove" type="button" data-remove-dash-tag="${i}" aria-label="Remove dashboard tag ${escapeHtml(t)}">Remove</button></span>`).join('')
+    : '<span class="tag-empty">No dashboard tags</span>';
+  els.detailBody.innerHTML = `
+    <dl class="detail-grid">
+      <div><dt>Room ID</dt><dd>${escapeHtml(c.room_id)}</dd></div>
+      <div><dt>Stage</dt><dd><span class="stage-label">${escapeHtml(stageLabel(c.stage))}</span>${c.manual_stage ? ' (moved manually)' : ''}</dd></div>
+      <div><dt>Customer</dt><dd>${escapeHtml(c.customer_name || 'Unknown customer')}</dd></div>
+      <div><dt>User ID</dt><dd>${escapeHtml(c.user_id || 'Unknown')}</dd></div>
+      <div><dt>Channel</dt><dd>${escapeHtml(channelLabel(c))}</dd></div>
+      <div><dt>Category</dt><dd>${escapeHtml(c.category || 'General')}</dd></div>
+      <div><dt>Waiting</dt><dd>${c.is_waiting ? 'Yes' : 'No'}</dd></div>
+      <div><dt>Resolved</dt><dd>${c.is_resolved ? 'Yes' : 'No'}</dd></div>
+      <div><dt>Agent replied</dt><dd>${c.is_agent_replied ? 'Yes' : 'No'}</dd></div>
+      <div><dt>Last activity</dt><dd>${escapeHtml(formatDateTime(c.last_message_at || c.updated_at))}</dd></div>
+      <div><dt>Last customer message</dt><dd>${escapeHtml(c.last_customer_message || 'None stored')}</dd></div>
+      <div><dt>Detail synced</dt><dd>${c.detail_synced_at ? escapeHtml(formatDateTime(c.detail_synced_at)) : 'Not synced yet'}</dd></div>
+    </dl>
+
+    <section class="detail-section">
+      <h3>Tags</h3>
+      <div class="tag-groups">
+        <div class="tag-group">
+          <p class="tag-source">Qiscus tags</p>
+          <div class="tag-row">${qiscusTagsHtml}</div>
+        </div>
+        <div class="tag-group">
+          <p class="tag-source">Dashboard tags</p>
+          <div class="tag-row">${dashTagsHtml}</div>
+        </div>
+      </div>
+      <form class="inline-form" id="dashTagForm">
+        <label class="sr-only" for="dashTagInput">Add dashboard tag</label>
+        <input id="dashTagInput" type="text" maxlength="50" placeholder="Add dashboard tag, separate with commas" autocomplete="off">
+        <button class="btn btn-small" type="submit">Add tag</button>
+      </form>
+    </section>
+
+    <section class="detail-section">
+      <h3>Notes</h3>
+      <div class="notes-grid">
+        <div class="detail-notes">
+          <strong>Qiscus notes</strong>
+          <p class="notes-text">${escapeHtml(c.notes || 'No Qiscus notes')}</p>
+        </div>
+        <div class="detail-notes">
+          <strong>Dashboard notes</strong>
+          <label class="sr-only" for="dashNotesInput">Dashboard notes</label>
+          <textarea id="dashNotesInput" class="dash-notes-input" rows="4" maxlength="5000" placeholder="Add a pipeline note for the team">${escapeHtml(c.dashboard_notes || '')}</textarea>
+          <div class="save-row">
+            <button class="btn btn-small btn-primary" type="button" id="saveDashNotes">Save notes</button>
+            <span class="detail-status" id="detailStatus" role="status" aria-live="polite">${escapeHtml(statusText)}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="detail-section">
+      <h3>Stored messages</h3>
+      <div class="messages">${msgsHtml}</div>
+    </section>`;
+}
+
+function clearFilters() {
+  state.filters = { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' };
+  state.db.page = 1;
+  state.db.items = [];
+  els.q.value = '';
+  els.category.value = '';
+  els.leadType.value = '';
+  els.leads.value = '';
+  els.branch.value = '';
+  els.otherTag.value = '';
+  els.channel.value = '';
+  els.dateFrom.value = '';
+  els.dateTo.value = '';
+  loadDashboard();
+}
+
+function refreshFilters() {
+  state.db.page = 1;
+  state.db.items = [];
+  loadDashboard();
+}
+
+let searchTimer = null;
+els.q.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    state.filters.q = els.q.value.trim();
+    refreshFilters();
+  }, 320);
+});
+els.category.addEventListener('change', () => { state.filters.category = els.category.value; refreshFilters(); });
+els.leadType.addEventListener('change', () => { state.filters.lead_type = els.leadType.value; refreshFilters(); });
+els.leads.addEventListener('change', () => { state.filters.leads = els.leads.value; refreshFilters(); });
+els.branch.addEventListener('change', () => { state.filters.branch = els.branch.value; refreshFilters(); });
+els.otherTag.addEventListener('change', () => { state.filters.other_tag = els.otherTag.value; refreshFilters(); });
+els.channel.addEventListener('change', () => { state.filters.channel = els.channel.value; refreshFilters(); });
+els.dateFrom.addEventListener('change', () => { state.filters.from = els.dateFrom.value; refreshFilters(); });
+els.dateTo.addEventListener('change', () => { state.filters.to = els.dateTo.value; refreshFilters(); });
+els.clearFilters.addEventListener('click', clearFilters);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    els.q.focus();
+    els.q.select();
+  }
+});
+
+els.sideLinks.forEach((link, index) => {
+  link.addEventListener('click', () => setView(link.dataset.viewLink));
+  link.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1;
+    const next = els.sideLinks[(index + dir + els.sideLinks.length) % els.sideLinks.length];
+    next.focus();
+    setView(next.dataset.viewLink);
+  });
+});
+els.viewSwitchBtns.forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.viewTarget)));
+
+els.viewRoot.addEventListener('click', (e) => {
+  const openBtn = e.target.closest('[data-view]');
+  if (openBtn) { openDetail(openBtn.dataset.view); return; }
+  if (e.target.closest('select, button, a, input, label')) return;
+  if (state.suppressClick) return;
+  const card = e.target.closest('.deal-card');
+  if (card) { openDetail(card.dataset.room); return; }
+  const row = e.target.closest('tr.db-row');
+  if (row) { openDetail(row.dataset.room); return; }
+  const pageBtn = e.target.closest('[data-db-page]');
+  if (pageBtn && !pageBtn.disabled) {
+    const dir = pageBtn.dataset.dbPage === 'next' ? 1 : -1;
+    state.db.page = Math.max(1, Math.min(state.db.pages, state.db.page + dir));
+    loadDatabase();
+    return;
+  }
+  const navBtn = e.target.closest('[data-cal-nav]');
+  if (navBtn) {
+    const nav = navBtn.dataset.calNav;
+    if (nav === 'today') state.cal.month = jakartaMonth();
+    else state.cal.month = shiftMonth(state.cal.month, nav === 'next' ? 1 : -1);
+    loadCalendar();
+    return;
+  }
+  if (e.target.closest('[data-retry-dashboard]')) { loadDashboard(); return; }
+  if (e.target.closest('[data-retry-db]')) { loadDatabase(); return; }
+  if (e.target.closest('[data-retry-cal]')) { loadCalendar(); }
+});
+
+els.viewRoot.addEventListener('change', (e) => {
+  const select = e.target.closest('.stage-select, .db-stage');
+  if (!select) return;
+  const roomId = select.dataset.room;
+  const stage = select.value;
+  if (roomId && stage) moveCard(roomId, stage);
+});
+
+els.viewRoot.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.target.closest('select, button, a, input, label')) return;
+  const card = e.target.closest('.deal-card');
+  if (!card) return;
+  e.preventDefault();
+  openDetail(card.dataset.room);
+});
+
+els.viewRoot.addEventListener('dragstart', (e) => {
+  const card = e.target.closest('.deal-card');
+  if (!card) return;
+  state.suppressClick = true;
+  state.dragRoom = card.dataset.room;
+  card.classList.add('is-dragging');
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', state.dragRoom);
+  }
+});
+
+els.viewRoot.addEventListener('dragend', (e) => {
+  const card = e.target.closest('.deal-card');
+  if (card) card.classList.remove('is-dragging');
+  els.viewRoot.querySelectorAll('.board-col.is-drag-over').forEach((c) => c.classList.remove('is-drag-over'));
+  state.dragRoom = null;
+  setTimeout(() => { state.suppressClick = false; }, 0);
+});
+
+els.viewRoot.addEventListener('dragover', (e) => {
+  const col = e.target.closest('.board-col');
+  if (!col) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  els.viewRoot.querySelectorAll('.board-col.is-drag-over').forEach((c) => { if (c !== col) c.classList.remove('is-drag-over'); });
+  col.classList.add('is-drag-over');
+});
+
+els.viewRoot.addEventListener('dragleave', (e) => {
+  const col = e.target.closest('.board-col');
+  if (!col) return;
+  if (e.relatedTarget && col.contains(e.relatedTarget)) return;
+  col.classList.remove('is-drag-over');
+});
+
+els.viewRoot.addEventListener('drop', (e) => {
+  const col = e.target.closest('.board-col');
+  if (!col) return;
+  e.preventDefault();
+  col.classList.remove('is-drag-over');
+  const roomId = (e.dataTransfer && e.dataTransfer.getData('text/plain')) || state.dragRoom;
+  const stage = col.dataset.stage;
+  state.dragRoom = null;
+  if (roomId && stage) moveCard(roomId, stage);
+});
+
+els.detailBody.addEventListener('click', (e) => {
+  if (e.target.closest('[data-retry-detail]') && state.detailRoom) { openDetail(state.detailRoom); return; }
+  const removeBtn = e.target.closest('[data-remove-dash-tag]');
+  if (removeBtn) {
+    const idx = Number(removeBtn.dataset.removeDashTag);
+    const existing = state.detailData?.conversation?.dashboard_tags || [];
+    const next = existing.filter((_, i) => i !== idx);
+    saveMeta({ dashboard_tags: next });
+    return;
+  }
+  if (e.target.closest('#saveDashNotes')) {
+    const input = document.getElementById('dashNotesInput');
+    saveMeta({ dashboard_notes: input ? input.value : '' });
+  }
+});
+
+els.detailBody.addEventListener('submit', (e) => {
+  const form = e.target.closest('#dashTagForm');
+  if (!form) return;
+  e.preventDefault();
+  const input = document.getElementById('dashTagInput');
+  const additions = String(input?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!additions.length) return;
+  const existing = state.detailData?.conversation?.dashboard_tags || [];
+  const merged = [...existing];
+  for (const tag of additions) {
+    if (!merged.some((t) => t.toLowerCase() === tag.toLowerCase())) merged.push(tag);
+  }
+  saveMeta({ dashboard_tags: merged });
+});
+els.closeDialog.addEventListener('click', () => els.detailDialog.close());
+els.detailDialog.addEventListener('click', (e) => { if (e.target === els.detailDialog) els.detailDialog.close(); });
+
+els.syncBtn.addEventListener('click', async () => {
+  els.syncBtn.disabled = true;
+  els.syncBtnText.textContent = 'Syncing...';
+  try {
+    const result = await fetchJson('/api/sync', { method: 'POST' });
+    els.viewMeta.innerHTML = result?.skipped
+      ? '<span>Sync already running. Waiting for the next update.</span>'
+      : '<span>Sync started. New rooms appear when the run finishes.</span>';
+  } catch (err) {
+    els.viewMeta.innerHTML = `<span class="meta-error">Sync failed: ${escapeHtml(err.message)}</span>`;
+  } finally {
+    els.syncBtn.disabled = false;
+    els.syncBtnText.textContent = 'Sync now';
+  }
+});
+
+function setLive(stateName, text) {
+  state.live = { state: stateName, text };
+  if (els.liveCard) els.liveCard.dataset.state = stateName;
+  if (els.liveText) els.liveText.textContent = text;
+  if (els.syncPill) els.syncPill.dataset.state = stateName;
+  if (els.syncPillText) els.syncPillText.textContent = stateName === 'live' ? 'Qiscus live' : text;
+}
+
+async function refreshDetailCached() {
+  if (!state.detailRoom || !els.detailDialog.open) return;
+  const active = document.activeElement;
+  if (active && els.detailBody.contains(active) && /INPUT|TEXTAREA/.test(active.tagName)) return;
+  try {
+    const data = await fetchJson('/api/conversations/' + encodeURIComponent(state.detailRoom) + '?cached=1');
+    if (state.detailRoom && els.detailDialog.open) {
+      state.detailData = data;
+      renderDetail(data);
+    }
+  } catch {}
+}
+
+let refreshTimer = null;
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    loadDashboard({ silent: true });
+    refreshDetailCached();
+  }, 500);
+}
+
+function connectEvents() {
+  if (!('EventSource' in window)) {
+    setLive('reconnecting', 'Polling');
+    setInterval(() => loadDashboard({ silent: true }), 30000);
+    return;
+  }
+  const es = new EventSource('/api/events');
+  es.onopen = () => setLive('live', 'Live');
+  es.onerror = () => setLive('reconnecting', 'Reconnecting');
+  es.addEventListener('update', scheduleRefresh);
+}
+connectEvents();
+setInterval(() => loadDashboard({ silent: true }), 60000);
+
+loadDashboard();
