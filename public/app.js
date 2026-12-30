@@ -363,6 +363,10 @@ function renderChrome() {
   const closing = counts.closing || 0;
   const tagged = Math.max(0, total - untagged);
   const shareOf = (n) => (total ? Math.round((n / total) * 100) : 0);
+  const shareLabel = (n) => {
+    const pct = shareOf(n);
+    return n > 0 && pct === 0 ? '<1%' : `${pct}%`;
+  };
   const closingShare = shareOf(closing);
 
   els.sideStages.innerHTML = STAGES.map((stage) => `<div class="side-stage">
@@ -380,9 +384,9 @@ function renderChrome() {
 
   const kpis = [
     { label: 'Total conversations', value: formatNumber(total), sub: `${formatNumber(untagged)} untagged`, tone: 'teal', seed: 1 },
-    { label: 'Baru', value: formatNumber(counts.baru || 0), sub: `${shareOf(counts.baru || 0)}% of conversations`, tone: 'blue', seed: 2 },
-    { label: 'Konsultasi', value: formatNumber(counts.konsultasi || 0), sub: `${shareOf(counts.konsultasi || 0)}% of conversations`, tone: 'orange', seed: 3 },
-    { label: 'Closing', value: formatNumber(closing), sub: `${closingShare}% of conversations`, tone: 'purple', seed: 4 },
+    { label: 'Baru', value: formatNumber(counts.baru || 0), sub: `${shareLabel(counts.baru || 0)} of conversations`, tone: 'blue', seed: 2 },
+    { label: 'Konsultasi', value: formatNumber(counts.konsultasi || 0), sub: `${shareLabel(counts.konsultasi || 0)} of conversations`, tone: 'orange', seed: 3 },
+    { label: 'Closing', value: formatNumber(closing), sub: `${shareLabel(closing)} of conversations`, tone: 'purple', seed: 4 },
   ];
   els.kpiRow.innerHTML = kpis.map(kpiCard).join('');
 
