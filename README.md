@@ -90,6 +90,8 @@ node scripts/test-webhook.js
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/dashboard` | Pipeline counts, Kanban cards, categories, tags, channels, sync state |
+| `GET /api/overview` | KPI summary, agent workload and reply lag, stage distribution, channel mix |
+| `GET /api/leads` | Paged unique leads with stage tags, channels, and recent activity |
 | `GET /api/conversations` | Paged conversation list for database view |
 | `GET /api/calendar` | Month summary and day items for calendar view |
 | `PATCH /api/conversations/:room_id/stage` | Save a manual stage move |

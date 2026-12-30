@@ -15,7 +15,7 @@ function jakartaMonth() {
 }
 
 const state = {
-  view: 'kanban',
+  view: 'overview',
   filters: { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' },
   data: null,
   loading: false,
@@ -26,6 +26,7 @@ const state = {
   detailData: null,
   dragRoom: null,
   suppressClick: false,
+  overview: { data: null, loading: false, error: null, requestId: 0 },
   db: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
   leads: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
   cal: { month: jakartaMonth(), data: null, loading: false, error: null, requestId: 0 },
@@ -99,6 +100,47 @@ function formatDateTime(iso) {
   return new Intl.DateTimeFormat('en-GB', {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta',
   }).format(d);
+}
+
+function formatDuration(sec) {
+  if (sec === null || sec === undefined || Number.isNaN(Number(sec))) return 'No data';
+  const s = Math.max(0, Math.round(Number(sec)));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  const d = Math.floor(h / 24);
+  return `${d}d ${h % 24}h`;
+}
+
+function kpiDots(seed) {
+  let html = '';
+  for (let col = 0; col < 7; col++) {
+    const height = 1 + ((seed * 5 + col * 3 + ((seed * col) % 4)) % 4);
+    for (let row = 0; row < 4; row++) {
+      const on = row >= 4 - height;
+      const delay = on ? ` style="animation-delay:${col * 110 + row * 45}ms"` : '';
+      html += `<span class="kpi-dot${on ? '' : ' is-off'}"${delay}></span>`;
+    }
+  }
+  return html;
+}
+
+const KPI_ARROW_ICON = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M8 6h6v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function kpiCard(k) {
+  return `<article class="kpi-card" data-tone="${k.tone}">
+    <div class="kpi-head">
+      <p class="kpi-label">${escapeHtml(k.label)}</p>
+      <span class="kpi-arrow" aria-hidden="true">${KPI_ARROW_ICON}</span>
+    </div>
+    <p class="kpi-value">${escapeHtml(k.value)}</p>
+    <div class="kpi-foot">
+      <p class="kpi-sub">${escapeHtml(k.sub)}</p>
+      <span class="kpi-dots" aria-hidden="true">${kpiDots(k.seed)}</span>
+    </div>
+  </article>`;
 }
 
 function formatShortDateTime(iso) {
@@ -234,9 +276,11 @@ async function loadDashboard({ silent = false } = {}) {
   const id = ++state.requestId;
   state.loading = true;
   if (!silent && !state.data) {
-    els.viewRoot.innerHTML = '<p class="view-loading">Loading pipeline from Neon...</p>';
-    els.viewMeta.innerHTML = '<span>Loading conversations...</span>';
-  } else if (!silent) {
+    if (state.view !== 'overview' && state.view !== 'leads') {
+      els.viewRoot.innerHTML = '<p class="view-loading">Loading pipeline from Neon...</p>';
+      els.viewMeta.innerHTML = '<span>Loading conversations...</span>';
+    }
+  } else if (!silent && state.view !== 'overview' && state.view !== 'leads') {
     els.viewMeta.innerHTML = '<span>Updating...</span>';
   }
   try {
@@ -254,6 +298,7 @@ async function loadDashboard({ silent = false } = {}) {
     if (id !== state.requestId) return;
     state.loading = false;
     state.error = err.message;
+    if (state.view === 'overview' || state.view === 'leads') return;
     if (!state.data) {
       els.viewRoot.innerHTML = `<div class="view-error">Could not load the pipeline. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-dashboard>Retry</button></div>`;
       els.viewMeta.innerHTML = '<span class="meta-error">Dashboard data failed to load.</span>';
@@ -287,19 +332,6 @@ function renderChrome() {
   els.stageBar.innerHTML = ticks || '<span style="flex:1;background:var(--sidebar-line)"></span>';
 
   const syncSub = d.lastSync ? formatDateTime(d.lastSync) : 'Waiting for first sync';
-  const dotPattern = (seed) => {
-    let html = '';
-    for (let col = 0; col < 7; col++) {
-      const height = 1 + ((seed * 5 + col * 3 + ((seed * col) % 4)) % 4);
-      for (let row = 0; row < 4; row++) {
-        const on = row >= 4 - height;
-        const delay = on ? ` style="animation-delay:${col * 110 + row * 45}ms"` : '';
-        html += `<span class="kpi-dot${on ? '' : ' is-off'}"${delay}></span>`;
-      }
-    }
-    return html;
-  };
-  const arrowIcon = '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 14 14 6M8 6h6v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const untagged = d.untaggedCount || 0;
   const tagged = Math.max(0, filtered - untagged);
   const kpis = [
@@ -308,17 +340,7 @@ function renderChrome() {
     { label: 'Resolved', value: formatNumber(resolved), sub: `${share}% of all conversations`, tone: 'orange', seed: 3 },
     { label: 'Last sync', value: d.lastSync ? timeAgo(d.lastSync) : 'Pending', sub: syncSub, tone: 'purple', seed: 4 },
   ];
-  els.kpiRow.innerHTML = kpis.map((k) => `<article class="kpi-card" data-tone="${k.tone}">
-    <div class="kpi-head">
-      <p class="kpi-label">${escapeHtml(k.label)}</p>
-      <span class="kpi-arrow" aria-hidden="true">${arrowIcon}</span>
-    </div>
-    <p class="kpi-value">${escapeHtml(k.value)}</p>
-    <div class="kpi-foot">
-      <p class="kpi-sub">${escapeHtml(k.sub)}</p>
-      <span class="kpi-dots" aria-hidden="true">${dotPattern(k.seed)}</span>
-    </div>
-  </article>`).join('');
+  els.kpiRow.innerHTML = kpis.map(kpiCard).join('');
 
   if (els.liveSub) {
     const err = String(d.lastError || '');
@@ -357,6 +379,150 @@ function renderMeta(extra = '') {
   if (d.lastError) bits.push(`<span class="meta-error">${escapeHtml(/429|rate limit/i.test(d.lastError) ? 'Qiscus rate limited, retry scheduled' : d.lastError)}</span>`);
   if (extra) bits.push(extra);
   els.viewMeta.innerHTML = bits.map((b) => `<span>${b}</span>`).join('');
+}
+
+async function loadOverview() {
+  const id = ++state.overview.requestId;
+  state.overview.loading = true;
+  if (!state.overview.data) els.viewRoot.innerHTML = '<p class="view-loading">Loading overview...</p>';
+  try {
+    const qs = filtersQuery().toString();
+    const data = await fetchJson('/api/overview' + (qs ? '?' + qs : ''));
+    if (id !== state.overview.requestId) return;
+    state.overview = { ...state.overview, data, loading: false, error: null };
+    if (state.view === 'overview') renderOverview();
+  } catch (err) {
+    if (id !== state.overview.requestId) return;
+    state.overview.loading = false;
+    state.overview.error = err.message;
+    if (state.view !== 'overview') return;
+    els.viewRoot.innerHTML = `<div class="view-error">Could not load the overview. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-overview>Retry</button></div>`;
+  }
+}
+
+function renderOverview() {
+  const o = state.overview.data;
+  if (!o) return;
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-overview');
+  const summary = o.summary || {};
+  const agents = Array.isArray(o.agents) ? o.agents : [];
+  const stages = o.stages || {};
+  const channels = Array.isArray(o.channels) ? o.channels : [];
+  const totalRooms = summary.total_rooms || 0;
+  const resolved = summary.resolved || 0;
+  const waiting = summary.waiting || 0;
+  const resolvedShare = totalRooms ? Math.round((resolved / totalRooms) * 100) : 0;
+  const handledTotal = summary.handledTotal || 0;
+  const maxHandled = Math.max(1, ...agents.map((a) => a.handled || 0));
+
+  const kpis = [
+    { label: 'Total leads', value: formatNumber(summary.total_leads), sub: `${formatNumber(totalRooms)} conversations`, tone: 'teal', seed: 1 },
+    { label: 'Handled rooms', value: formatNumber(handledTotal), sub: `${formatNumber(agents.length)} active agents`, tone: 'blue', seed: 2 },
+    { label: 'Avg reply time', value: formatDuration(summary.avgLagSec), sub: `${formatNumber(summary.lagSamples || 0)} reply samples`, tone: 'orange', seed: 3 },
+    { label: 'Waiting now', value: formatNumber(waiting), sub: `${formatNumber(resolved)} resolved, ${resolvedShare}%`, tone: 'purple', seed: 4 },
+  ];
+
+  const agentRows = agents.length
+    ? agents.map((a) => {
+      const name = a.name || a.agent || 'Unknown agent';
+      const handled = a.handled || 0;
+      const active = Math.max(0, handled - (a.resolved || 0));
+      const width = Math.round((handled / maxHandled) * 100);
+      return `<tr class="ov-agent-row">
+        <td>
+          <div class="lead-cell">
+            <span class="deal-avatar ${avatarClass(name)}" aria-hidden="true">${escapeHtml(initialsOf(String(name).split('@')[0].replace(/[._-]+/g, ' ')))}</span>
+            <div class="lead-text">
+              <p class="lead-name ov-agent-name" title="${escapeHtml(name)}">${escapeHtml(name)}</p>
+              <p class="lead-sub">${formatNumber(a.lag_samples || 0)} reply samples</p>
+            </div>
+          </div>
+        </td>
+        <td>
+          <div class="ov-load">
+            <span class="ov-load-bar" aria-hidden="true"><span style="width:${width}%"></span></span>
+            <strong>${formatNumber(handled)}</strong>
+          </div>
+        </td>
+        <td>${formatNumber(active)}</td>
+        <td>${formatNumber(a.waiting || 0)}</td>
+        <td>${formatNumber(a.closing || 0)}</td>
+        <td>${escapeHtml(formatDuration(a.avg_lag_sec))}</td>
+        <td>${escapeHtml(timeAgo(a.last_activity))}</td>
+      </tr>`;
+    }).join('')
+    : '<tr><td colspan="7" class="muted">No agent activity matches these filters.</td></tr>';
+
+  const stageRows = STAGES.map((s) => {
+    const n = stages[s.key] || 0;
+    const pct = totalRooms ? Math.round((n / totalRooms) * 100) : 0;
+    return `<div class="ov-bar-row">
+      <div class="ov-bar-top">
+        <span><span class="stage-dot" data-stage="${s.key}" aria-hidden="true"></span>${escapeHtml(s.label)}</span>
+        <strong>${formatNumber(n)} <span class="ov-bar-pct">${pct}%</span></strong>
+      </div>
+      <div class="ov-bar-track"><span style="width:${pct}%;background:var(--stage-${s.key})"></span></div>
+    </div>`;
+  }).join('');
+
+  const channelRows = channels.length
+    ? channels.map((c) => {
+      const n = c.n || 0;
+      const pct = totalRooms ? Math.round((n / totalRooms) * 100) : 0;
+      return `<div class="ov-bar-row">
+        <div class="ov-bar-top">
+          <span>${escapeHtml(c.channel || 'Unknown channel')}</span>
+          <strong>${formatNumber(n)} <span class="ov-bar-pct">${pct}%</span></strong>
+        </div>
+        <div class="ov-bar-track"><span style="width:${pct}%"></span></div>
+      </div>`;
+    }).join('')
+    : '<p class="ov-empty">No channel data matches these filters.</p>';
+
+  els.viewRoot.innerHTML = `
+    <div class="overview-view">
+      <div class="ov-kpis">${kpis.map(kpiCard).join('')}</div>
+      <div class="ov-grid">
+        <section class="ov-card ov-agents" aria-labelledby="ovAgentsTitle">
+          <header class="ov-card-head">
+            <div>
+              <h2 class="ov-card-title" id="ovAgentsTitle">Agent workload</h2>
+              <p class="ov-card-sub">Rooms grouped by the agent who sent the last message</p>
+            </div>
+          </header>
+          <p class="ov-note">Avg reply time is approximate: last agent message minus last customer message, for rooms ending with an agent reply.</p>
+          <div class="table-wrap" role="region" aria-label="Agent workload" tabindex="0">
+            <table>
+              <caption class="sr-only">Agent workload and response time</caption>
+              <thead>
+                <tr><th>Agent</th><th>Handled</th><th>Active</th><th>Waiting</th><th>Closing</th><th>Avg reply</th><th>Last activity</th></tr>
+              </thead>
+              <tbody>${agentRows}</tbody>
+            </table>
+          </div>
+        </section>
+        <div class="ov-side">
+          <section class="ov-card" aria-labelledby="ovStagesTitle">
+            <header class="ov-card-head">
+              <div>
+                <h2 class="ov-card-title" id="ovStagesTitle">Stage distribution</h2>
+                <p class="ov-card-sub">Rooms by pipeline stage</p>
+              </div>
+            </header>
+            <div class="ov-bars">${stageRows}</div>
+          </section>
+          <section class="ov-card" aria-labelledby="ovChannelsTitle">
+            <header class="ov-card-head">
+              <div>
+                <h2 class="ov-card-title" id="ovChannelsTitle">Channel mix</h2>
+                <p class="ov-card-sub">Top channels by room count</p>
+              </div>
+            </header>
+            <div class="ov-bars">${channelRows}</div>
+          </section>
+        </div>
+      </div>
+    </div>`;
 }
 
 function renderCard(c) {
@@ -406,7 +572,7 @@ function renderKanban() {
     </section>`;
   }).join('');
   els.viewRoot.innerHTML = `<div class="board" id="board">${board}</div>`;
-  els.viewCount.textContent = `${formatNumber(d.filteredTotal)} rooms`;
+  if (els.viewCount) els.viewCount.textContent = `${formatNumber(d.filteredTotal)} rooms`;
   renderMeta('Drag cards between columns or use the stage menu. Click a card to open it. Each column shows the 50 most recent.');
 }
 
@@ -437,7 +603,7 @@ async function loadDatabase() {
 function renderDatabase() {
   const db = state.db;
   els.viewRoot.setAttribute('aria-labelledby', 'tab-database');
-  els.viewCount.textContent = `${formatNumber(db.total)} rooms`;
+  if (els.viewCount) els.viewCount.textContent = `${formatNumber(db.total)} rooms`;
   if (!db.items.length) {
     els.viewRoot.innerHTML = '<p class="empty">No conversations match these filters.</p>';
     renderMeta('Database view shows 50 rows per page.');
@@ -643,11 +809,12 @@ function renderCalendar() {
         </div>
       </div>
     </div>`;
-  els.viewCount.textContent = `${formatNumber(data?.total || 0)} in ${monthLabel(month)}`;
+  if (els.viewCount) els.viewCount.textContent = `${formatNumber(data?.total || 0)} in ${monthLabel(month)}`;
   renderMeta('Grouped by last activity date in Asia/Jakarta. Each day shows up to 2 chats.');
 }
 
 const VIEW_META = {
+  overview: { title: 'Overview', sub: 'Team workload and response KPIs across Qiscus conversations' },
   kanban: { title: 'Pipeline Management', sub: 'Qiscus conversations across every channel, sorted by recent activity' },
   leads: { title: 'Leads', sub: 'All leads and customers with stage tags, channels, and recent activity' },
   database: { title: 'Pipeline Management', sub: 'Every Qiscus conversation with filters and stage controls' },
@@ -658,7 +825,7 @@ function setView(view) {
   if (view === 'pipeline') view = 'kanban';
   if (!VIEW_META[view] || state.view === view) return;
   state.view = view;
-  const navKey = view === 'leads' ? 'leads' : 'pipeline';
+  const navKey = view === 'overview' ? 'overview' : view === 'leads' ? 'leads' : 'pipeline';
   els.sideLinks.forEach((link) => {
     const active = link.dataset.viewLink === navKey;
     link.classList.toggle('is-active', active);
@@ -670,12 +837,18 @@ function setView(view) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
-  if (els.pipelineViews) els.pipelineViews.hidden = view === 'leads';
+  const isSummaryView = view === 'overview' || view === 'leads';
+  if (els.pipelineViews) els.pipelineViews.hidden = isSummaryView;
   const meta = VIEW_META[view];
   if (els.pageTitle) els.pageTitle.textContent = meta.title;
   if (els.pageSub) els.pageSub.textContent = meta.sub;
-  if (els.kpiRow) els.kpiRow.hidden = view === 'leads';
-  els.viewRoot.setAttribute('aria-labelledby', view === 'leads' ? 'tab-leads' : 'tab-' + view);
+  if (els.kpiRow) els.kpiRow.hidden = isSummaryView;
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-' + view);
+  if (view === 'overview') {
+    loadOverview();
+    if (!state.data) loadDashboard({ silent: true });
+    return;
+  }
   if (view === 'leads') { loadLeads(); return; }
   if (!state.data) { loadDashboard(); return; }
   if (view === 'kanban') renderKanban();
@@ -868,6 +1041,7 @@ function refreshFilters() {
   state.leads.page = 1;
   state.leads.items = [];
   if (state.view === 'leads') loadLeads();
+  else if (state.view === 'overview') { loadOverview(); loadDashboard({ silent: true }); }
   else loadDashboard();
 }
 
@@ -960,24 +1134,31 @@ els.viewSwitchBtns.forEach((btn) => btn.addEventListener('click', () => setView(
 els.viewRoot.addEventListener('click', (e) => {
   const openBtn = e.target.closest('[data-view]');
   if (openBtn) { openDetail(openBtn.dataset.view); return; }
-  if (e.target.closest('select, button, a, input, label')) return;
-  if (state.suppressClick) return;
-  const card = e.target.closest('.deal-card');
-  if (card) { openDetail(card.dataset.room); return; }
-  const row = e.target.closest('tr.db-row');
-  if (row) { openDetail(row.dataset.room); return; }
+  const retry = e.target.closest('[data-retry-overview], [data-retry-dashboard], [data-retry-db], [data-retry-leads], [data-retry-cal]');
+  if (retry) {
+    if (retry.matches('[data-retry-overview]')) loadOverview();
+    else if (retry.matches('[data-retry-dashboard]')) loadDashboard();
+    else if (retry.matches('[data-retry-db]')) loadDatabase();
+    else if (retry.matches('[data-retry-leads]')) loadLeads();
+    else loadCalendar();
+    return;
+  }
   const pageBtn = e.target.closest('[data-db-page]');
-  if (pageBtn && !pageBtn.disabled) {
-    const dir = pageBtn.dataset.dbPage === 'next' ? 1 : -1;
-    state.db.page = Math.max(1, Math.min(state.db.pages, state.db.page + dir));
-    loadDatabase();
+  if (pageBtn) {
+    if (!pageBtn.disabled) {
+      const dir = pageBtn.dataset.dbPage === 'next' ? 1 : -1;
+      state.db.page = Math.max(1, Math.min(state.db.pages, state.db.page + dir));
+      loadDatabase();
+    }
     return;
   }
   const leadPageBtn = e.target.closest('[data-leads-page]');
-  if (leadPageBtn && !leadPageBtn.disabled) {
-    const dir = leadPageBtn.dataset.leadsPage === 'next' ? 1 : -1;
-    state.leads.page = Math.max(1, Math.min(state.leads.pages, state.leads.page + dir));
-    loadLeads();
+  if (leadPageBtn) {
+    if (!leadPageBtn.disabled) {
+      const dir = leadPageBtn.dataset.leadsPage === 'next' ? 1 : -1;
+      state.leads.page = Math.max(1, Math.min(state.leads.pages, state.leads.page + dir));
+      loadLeads();
+    }
     return;
   }
   const navBtn = e.target.closest('[data-cal-nav]');
@@ -988,10 +1169,12 @@ els.viewRoot.addEventListener('click', (e) => {
     loadCalendar();
     return;
   }
-  if (e.target.closest('[data-retry-dashboard]')) { loadDashboard(); return; }
-  if (e.target.closest('[data-retry-db]')) { loadDatabase(); return; }
-  if (e.target.closest('[data-retry-leads]')) { loadLeads(); return; }
-  if (e.target.closest('[data-retry-cal]')) { loadCalendar(); }
+  if (e.target.closest('select, button, a, input, label')) return;
+  if (state.suppressClick) return;
+  const card = e.target.closest('.deal-card');
+  if (card) { openDetail(card.dataset.room); return; }
+  const row = e.target.closest('tr.db-row');
+  if (row) { openDetail(row.dataset.room); }
 });
 
 els.viewRoot.addEventListener('change', (e) => {
@@ -1130,6 +1313,7 @@ async function refreshDetailCached() {
 
 function refreshCurrent() {
   if (state.view === 'leads') loadLeads();
+  else if (state.view === 'overview') { loadOverview(); loadDashboard({ silent: true }); }
   else loadDashboard({ silent: true });
 }
 
@@ -1156,4 +1340,9 @@ function connectEvents() {
 connectEvents();
 setInterval(refreshCurrent, 60000);
 
-loadDashboard();
+if (state.view === 'overview') {
+  loadOverview();
+  loadDashboard({ silent: true });
+} else {
+  loadDashboard();
+}

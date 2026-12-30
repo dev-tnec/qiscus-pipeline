@@ -912,6 +912,78 @@ async function listConversations(query) {
   return { items: rows.rows, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
 }
 
+function cleanAgentName(raw) {
+  const s = String(raw || '');
+  const idx = s.indexOf('_');
+  return idx > 0 && idx < 16 && s.slice(idx + 1).includes('@') ? s.slice(idx + 1) : s;
+}
+
+async function getOverview(query = {}) {
+  const f = buildFilters(query);
+  const where = (extra) => (f.sql ? `${f.sql} AND ${extra}` : `WHERE ${extra}`);
+  const convRes = await pool.query(`
+    SELECT COUNT(*)::int AS total_rooms,
+      COUNT(DISTINCT COALESCE(NULLIF(user_id, ''), NULLIF(customer_name, ''), room_id))::int AS total_leads,
+      COUNT(*) FILTER (WHERE is_resolved)::int AS resolved,
+      COUNT(*) FILTER (WHERE is_waiting)::int AS waiting
+    FROM conversations ${f.sql}
+  `, f.params);
+  const stageRes = await pool.query(`SELECT stage, COUNT(*)::int AS n FROM conversations ${f.sql} GROUP BY stage`, f.params);
+  const stages = Object.fromEntries(STAGES.map((s) => [s, 0]));
+  for (const row of stageRes.rows) if (STAGES.includes(row.stage)) stages[row.stage] = row.n;
+
+  const agentWhere = `last_message_sender_type IN ('agent', 'admin')
+      AND last_message_sender IS NOT NULL AND last_message_sender <> ''
+      AND last_message_sender NOT ILIKE '%@qismo.com'`;
+  const agentRes = await pool.query(`
+    SELECT last_message_sender AS agent,
+      COUNT(*)::int AS handled,
+      COUNT(*) FILTER (WHERE is_resolved)::int AS resolved,
+      COUNT(*) FILTER (WHERE is_waiting)::int AS waiting,
+      COUNT(*) FILTER (WHERE stage = 'closing')::int AS closing,
+      COUNT(*) FILTER (WHERE stage = 'konsultasi')::int AS konsultasi,
+      COUNT(*) FILTER (WHERE stage = 'baru')::int AS baru,
+      COUNT(*) FILTER (WHERE stage = 'untagged')::int AS untagged,
+      MAX(COALESCE(last_message_at, updated_at)) AS last_activity,
+      COUNT(*) FILTER (WHERE last_customer_message_at IS NOT NULL AND last_message_at >= last_customer_message_at)::int AS lag_samples,
+      ROUND(AVG(EXTRACT(EPOCH FROM (last_message_at - last_customer_message_at))) FILTER (WHERE last_customer_message_at IS NOT NULL AND last_message_at >= last_customer_message_at))::int AS avg_lag_sec
+    FROM conversations
+    ${where(agentWhere)}
+    GROUP BY last_message_sender
+    ORDER BY handled DESC
+    LIMIT 30
+  `, f.params);
+  const agents = agentRes.rows.map((row) => ({ ...row, name: cleanAgentName(row.agent) }));
+
+  const lagRes = await pool.query(`
+    SELECT ROUND(AVG(EXTRACT(EPOCH FROM (last_message_at - last_customer_message_at))) FILTER (WHERE last_customer_message_at IS NOT NULL AND last_message_at >= last_customer_message_at))::int AS avg_lag_sec,
+      COUNT(*) FILTER (WHERE last_customer_message_at IS NOT NULL AND last_message_at >= last_customer_message_at)::int AS samples
+    FROM conversations
+    ${where(agentWhere)}
+  `, f.params);
+  const channelRes = await pool.query(`
+    SELECT COALESCE(channel_name, CASE WHEN source = 'wa' THEN 'WhatsApp' ELSE 'Unknown channel' END) AS channel, COUNT(*)::int AS n
+    FROM conversations ${f.sql} GROUP BY 1 ORDER BY n DESC LIMIT 6
+  `, f.params);
+  const syncRes = await pool.query(`SELECT key, value FROM sync_state WHERE key IN ('last_sync', 'last_error')`);
+  const sync = Object.fromEntries(syncRes.rows.map((r) => [r.key, r]));
+  const handledTotal = agents.reduce((sum, a) => sum + a.handled, 0);
+
+  return {
+    summary: {
+      ...convRes.rows[0],
+      handledTotal,
+      avgLagSec: lagRes.rows[0]?.avg_lag_sec ?? null,
+      lagSamples: lagRes.rows[0]?.samples ?? 0,
+    },
+    stages,
+    agents,
+    channels: channelRes.rows,
+    lastSync: sync.last_sync?.value || null,
+    lastError: sync.last_error?.value || '',
+  };
+}
+
 async function listLeads(query) {
   const f = buildFilters(query);
   const page = Math.max(1, parseInt(query.page, 10) || 1);
@@ -1115,6 +1187,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/leads' && req.method === 'GET') {
       const data = await listLeads(Object.fromEntries(url.searchParams.entries()));
+      return sendJson(res, 200, data);
+    }
+    if (url.pathname === '/api/overview' && req.method === 'GET') {
+      const data = await getOverview(Object.fromEntries(url.searchParams.entries()));
       return sendJson(res, 200, data);
     }
     if (url.pathname === '/api/calendar' && req.method === 'GET') {
