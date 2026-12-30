@@ -509,7 +509,7 @@ dialog::backdrop{background:rgba(17,24,39,.55)}
   .lead-name,.lead-sub{max-width:150px}
   .leads-view th:nth-child(3),.leads-view td:nth-child(3),.leads-view th:nth-child(4),.leads-view td:nth-child(4),.leads-view th:nth-child(5),.leads-view td:nth-child(5){display:none}
   .leads-view .lead-name,.leads-view .lead-sub{max-width:110px}
-  .db-view:not(.leads-view) th:nth-child(3),.db-view:not(.leads-view) td:nth-child(3),.db-view:not(.leads-view) th:nth-child(5),.db-view:not(.leads-view) td:nth-child(5),.db-view:not(.leads-view) th:nth-child(6),.db-view:not(.leads-view) td:nth-child(6),.db-view:not(.leads-view) th:nth-child(7),.db-view:not(.leads-view) td:nth-child(7){display:none}
+  .db-view:not(.leads-view) th:nth-child(1),.db-view:not(.leads-view) td:nth-child(1),.db-view:not(.leads-view) th:nth-child(3),.db-view:not(.leads-view) td:nth-child(3),.db-view:not(.leads-view) th:nth-child(5),.db-view:not(.leads-view) td:nth-child(5),.db-view:not(.leads-view) th:nth-child(6),.db-view:not(.leads-view) td:nth-child(6),.db-view:not(.leads-view) th:nth-child(7),.db-view:not(.leads-view) td:nth-child(7){display:none}
   .db-view:not(.leads-view) td:nth-child(2){max-width:130px;overflow:hidden;text-overflow:ellipsis}
   .toolbar-right{width:100%;justify-content:space-between}
   .stage-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
