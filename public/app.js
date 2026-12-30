@@ -60,6 +60,7 @@ const els = {
   filterDone: document.getElementById('filterDone'),
   pageTitle: document.getElementById('pageTitle'),
   pageSub: document.getElementById('pageSub'),
+  pipelineViews: document.getElementById('pipelineViews'),
   kpiRow: document.getElementById('kpiRow'),
   viewCount: document.getElementById('viewCount'),
   syncPill: document.getElementById('syncPill'),
@@ -643,17 +644,18 @@ function renderCalendar() {
 }
 
 const VIEW_META = {
-  kanban: { title: 'Pipeline', sub: 'Qiscus conversations across every channel, sorted by recent activity' },
+  kanban: { title: 'Pipeline Management', sub: 'Qiscus conversations across every channel, sorted by recent activity' },
   leads: { title: 'Leads', sub: 'All leads and customers with stage tags, channels, and recent activity' },
-  database: { title: 'Database', sub: 'Every Qiscus conversation with filters and stage controls' },
-  calendar: { title: 'Calendar', sub: 'Conversation activity by day in Asia/Jakarta' },
+  database: { title: 'Pipeline Management', sub: 'Every Qiscus conversation with filters and stage controls' },
+  calendar: { title: 'Pipeline Management', sub: 'Conversation activity by day in Asia/Jakarta' },
 };
 
 function setView(view) {
   if (!VIEW_META[view] || state.view === view) return;
   state.view = view;
+  const navKey = view === 'leads' ? 'leads' : 'pipeline';
   els.sideLinks.forEach((link) => {
-    const active = link.dataset.viewLink === view;
+    const active = link.dataset.viewLink === navKey;
     link.classList.toggle('is-active', active);
     link.setAttribute('aria-selected', String(active));
     link.tabIndex = active ? 0 : -1;
@@ -663,11 +665,12 @@ function setView(view) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
+  if (els.pipelineViews) els.pipelineViews.hidden = view === 'leads';
   const meta = VIEW_META[view];
   if (els.pageTitle) els.pageTitle.textContent = meta.title;
   if (els.pageSub) els.pageSub.textContent = meta.sub;
   if (els.kpiRow) els.kpiRow.hidden = view === 'leads';
-  els.viewRoot.setAttribute('aria-labelledby', 'tab-' + view);
+  els.viewRoot.setAttribute('aria-labelledby', view === 'leads' ? 'tab-leads' : 'tab-' + view);
   if (view === 'leads') { loadLeads(); return; }
   if (!state.data) { loadDashboard(); return; }
   if (view === 'kanban') renderKanban();
