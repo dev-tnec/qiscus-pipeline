@@ -14,9 +14,22 @@ function jakartaMonth() {
   return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
 }
 
+function emptyFilters() {
+  return { q: '', agent: '', stage: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' };
+}
+
+const pageFilters = {
+  overview: emptyFilters(),
+  pipeline: emptyFilters(),
+  leads: emptyFilters(),
+};
+
 const state = {
   view: 'overview',
-  filters: { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' },
+  pageKey: 'overview',
+  pageFilters,
+  filters: pageFilters.overview,
+  agentOptions: [],
   data: null,
   loading: false,
   error: null,
@@ -42,9 +55,9 @@ const els = {
   resolvedCount: document.getElementById('resolvedCount'),
   activeCount: document.getElementById('activeCount'),
   stageBar: document.getElementById('stageBar'),
-  syncBtn: document.getElementById('syncBtn'),
-  syncBtnText: document.getElementById('syncBtnText'),
   q: document.getElementById('q'),
+  agent: document.getElementById('agent'),
+  stage: document.getElementById('stage'),
   category: document.getElementById('category'),
   leadType: document.getElementById('leadType'),
   leads: document.getElementById('leads'),
@@ -57,7 +70,9 @@ const els = {
   filterToggle: document.getElementById('filterToggle'),
   filterPanel: document.getElementById('filterPanel'),
   filterChips: document.getElementById('filterChips'),
+  filterToolbar: document.getElementById('filterToolbar'),
   filterCount: document.getElementById('filterCount'),
+  filterPanelTitle: document.getElementById('filterPanelTitle'),
   filterClose: document.getElementById('filterClose'),
   filterDone: document.getElementById('filterDone'),
   pageTitle: document.getElementById('pageTitle'),
@@ -219,10 +234,33 @@ function filtersQuery() {
   return p;
 }
 
-const FILTER_LABELS = { category: 'Category', lead_type: 'Tipe Leads', leads: 'Leads', branch: 'Branch', other_tag: 'Other Tag', channel: 'Channel' };
+const FILTER_LABELS = { agent: 'Agent', stage: 'Stage', category: 'Category', lead_type: 'Tipe Leads', leads: 'Leads', branch: 'Branch', other_tag: 'Other Tag', channel: 'Channel' };
+const PAGE_FILTERS = {
+  overview: ['agent', 'branch', 'channel', 'from', 'to'],
+  pipeline: ['category', 'lead_type', 'leads', 'branch', 'other_tag', 'channel', 'from', 'to'],
+  leads: ['stage', 'category', 'lead_type', 'leads', 'branch', 'channel', 'from', 'to'],
+};
+const PAGE_FILTER_TITLES = { overview: 'Filter overview', pipeline: 'Filter conversations', leads: 'Filter leads' };
+
+function applyPageFilters(pageKey) {
+  const fields = PAGE_FILTERS[pageKey] || PAGE_FILTERS.pipeline;
+  document.querySelectorAll('[data-filter-field]').forEach((el) => {
+    el.hidden = !fields.includes(el.dataset.filterField);
+  });
+  if (els.filterPanelTitle) els.filterPanelTitle.textContent = PAGE_FILTER_TITLES[pageKey] || 'Filter conversations';
+}
+
+function populateAgentOptions() {
+  if (!els.agent) return;
+  const selected = state.pageFilters.overview.agent || '';
+  const names = [...state.agentOptions];
+  els.agent.innerHTML = ['<option value="">All agents</option>', ...names.map((name) => `<option value="${escapeHtml(name)}"${name === selected ? ' selected' : ''}>${escapeHtml(name)}</option>`)].join('');
+}
 
 function syncFilterControls() {
   els.q.value = state.filters.q || '';
+  if (els.agent) els.agent.value = state.filters.agent || '';
+  if (els.stage) els.stage.value = state.filters.stage || '';
   els.category.value = state.filters.category || '';
   els.leadType.value = state.filters.lead_type || '';
   els.leads.value = state.filters.leads || '';
@@ -235,15 +273,22 @@ function syncFilterControls() {
 
 function renderFilterChips() {
   const chips = [];
+  const fields = PAGE_FILTERS[state.pageKey] || PAGE_FILTERS.pipeline;
   for (const [key, label] of Object.entries(FILTER_LABELS)) {
+    if (!fields.includes(key)) continue;
     const value = state.filters[key];
-    if (value) chips.push({ key, text: `${label}: ${value}` });
+    if (!value) continue;
+    const display = key === 'stage' ? stageLabel(value) : value;
+    chips.push({ key, text: `${label}: ${display}` });
   }
-  if (state.filters.from || state.filters.to) {
-    const range = [state.filters.from || '...', state.filters.to || '...'].join(' to ');
-    chips.push({ key: 'date', text: `Date: ${range}` });
+  if (fields.includes('from') || fields.includes('to')) {
+    if (state.filters.from || state.filters.to) {
+      const range = [state.filters.from || '...', state.filters.to || '...'].join(' to ');
+      chips.push({ key: 'date', text: `Date: ${range}` });
+    }
   }
   els.filterChips.innerHTML = chips.map((c) => `<button class="filter-chip" type="button" data-remove-filter="${c.key}">${escapeHtml(c.text)} <span class="filter-chip-x" aria-hidden="true">x</span></button>`).join('');
+  if (els.filterToolbar) els.filterToolbar.hidden = !chips.length;
   els.filterCount.hidden = !chips.length;
   els.filterCount.textContent = String(chips.length);
   els.clearFilterBtns.forEach((btn) => { btn.hidden = !chips.length; });
@@ -391,6 +436,11 @@ async function loadOverview() {
     const data = await fetchJson('/api/overview' + (qs ? '?' + qs : ''));
     if (id !== state.overview.requestId) return;
     state.overview = { ...state.overview, data, loading: false, error: null };
+    for (const a of data.agents || []) {
+      const name = a.name || a.agent;
+      if (name && !state.agentOptions.includes(name)) state.agentOptions.push(name);
+    }
+    populateAgentOptions();
     if (state.view === 'overview') renderOverview();
   } catch (err) {
     if (id !== state.overview.requestId) return;
@@ -837,8 +887,16 @@ const VIEW_META = {
 function setView(view) {
   if (view === 'pipeline') view = 'kanban';
   if (!VIEW_META[view] || state.view === view) return;
-  state.view = view;
   const navKey = view === 'overview' ? 'overview' : view === 'leads' ? 'leads' : 'pipeline';
+  if (state.pageKey !== navKey) {
+    state.pageKey = navKey;
+    state.filters = state.pageFilters[navKey];
+    syncFilterControls();
+    renderFilterChips();
+    applyPageFilters(navKey);
+    closeFilterPanel();
+  }
+  state.view = view;
   els.sideLinks.forEach((link) => {
     const active = link.dataset.viewLink === navKey;
     link.classList.toggle('is-active', active);
@@ -1037,7 +1095,9 @@ function closeFilterPanel() {
 }
 
 function clearFilters() {
-  state.filters = { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' };
+  const pageKey = state.pageKey || 'overview';
+  state.pageFilters[pageKey] = emptyFilters();
+  state.filters = state.pageFilters[pageKey];
   state.db.page = 1;
   state.db.items = [];
   state.leads.page = 1;
@@ -1061,9 +1121,11 @@ function refreshFilters() {
 let searchTimer = null;
 els.q.addEventListener('input', () => {
   clearTimeout(searchTimer);
+  const target = state.filters;
+  const value = els.q.value.trim();
   searchTimer = setTimeout(() => {
-    state.filters.q = els.q.value.trim();
-    refreshFilters();
+    target.q = value;
+    if (state.filters === target) refreshFilters();
   }, 320);
 });
 const bindFilterSelect = (el, key) => el.addEventListener('change', () => {
@@ -1071,6 +1133,8 @@ const bindFilterSelect = (el, key) => el.addEventListener('change', () => {
   renderFilterChips();
   refreshFilters();
 });
+bindFilterSelect(els.agent, 'agent');
+bindFilterSelect(els.stage, 'stage');
 bindFilterSelect(els.category, 'category');
 bindFilterSelect(els.leadType, 'lead_type');
 bindFilterSelect(els.leads, 'leads');
@@ -1103,6 +1167,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !els.filterPanel.hidden) closeFilterPanel();
 });
 renderFilterChips();
+applyPageFilters(state.pageKey);
 
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1292,22 +1357,6 @@ els.detailBody.addEventListener('submit', (e) => {
 });
 els.closeDialog.addEventListener('click', () => els.detailDialog.close());
 els.detailDialog.addEventListener('click', (e) => { if (e.target === els.detailDialog) els.detailDialog.close(); });
-
-els.syncBtn.addEventListener('click', async () => {
-  els.syncBtn.disabled = true;
-  els.syncBtnText.textContent = 'Syncing...';
-  try {
-    const result = await fetchJson('/api/sync', { method: 'POST' });
-    els.viewMeta.innerHTML = result?.skipped
-      ? '<span>Sync already running. Waiting for the next update.</span>'
-      : '<span>Sync started. New rooms appear when the run finishes.</span>';
-  } catch (err) {
-    els.viewMeta.innerHTML = `<span class="meta-error">Sync failed: ${escapeHtml(err.message)}</span>`;
-  } finally {
-    els.syncBtn.disabled = false;
-    els.syncBtnText.textContent = 'Sync now';
-  }
-});
 
 function setLive(stateName, text) {
   state.live = { state: stateName, text };

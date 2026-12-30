@@ -6,7 +6,7 @@
 <title>Pipeline | Titik Nol English Course</title>
 <meta name="description" content="Qiscus pipeline management dashboard with Kanban, database, and calendar views.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235B7CFA'/%3E%3Cstop offset='1' stop-color='%234361EE'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M23.7 10.8A9 9 0 1 0 24.5 19.5' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3.2' fill='white'/%3E%3Ccircle cx='25.5' cy='23.4' r='1.8' fill='%23C9D6FF'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=35">
+<link rel="stylesheet" href="/styles.css?v=37">
 </head>
 <body>
 <a class="skip-link" href="#workspace">Skip to workspace</a>
@@ -92,48 +92,44 @@
             Calendar
           </button>
         </div>
-        <button class="btn btn-outline" id="syncBtn" type="button">
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.7-4.2M16 4v3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span id="syncBtnText">Sync now</span>
+        <button class="btn btn-outline filter-trigger" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel">
+          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="6" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="13" cy="10" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="14" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/></svg>
+          Filters
+          <span class="filter-count" id="filterCount" hidden>0</span>
         </button>
-      </div>
-    </header>
-
-    <main class="workspace" id="workspace">
-      <section class="kpi-row" id="kpiRow" aria-label="Pipeline summary" hidden></section>
-
-      <div class="toolbar">
-        <div class="filter-bar">
-          <button class="btn btn-outline filter-trigger" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="6" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="13" cy="10" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="14" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/></svg>
-            Filters
-            <span class="filter-count" id="filterCount" hidden>0</span>
-          </button>
-          <div class="filter-chips" id="filterChips"></div>
-          <button class="pill-btn filter-clear" id="clearFilters" type="button" data-clear-filters hidden>Clear all</button>
-        </div>
         <div class="filter-panel" id="filterPanel" hidden>
           <div class="filter-panel-head">
-            <p class="filter-panel-title">Filter conversations</p>
+            <p class="filter-panel-title" id="filterPanelTitle">Filter overview</p>
             <button class="icon-btn" id="filterClose" type="button" aria-label="Close filters">
               <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             </button>
           </div>
           <div class="filter-grid">
-            <label class="filter-field"><span>Category</span><select id="category" name="category"><option value="">All categories</option></select></label>
-            <label class="filter-field"><span>Tipe Leads</span><select id="leadType" name="lead_type"><option value="">All lead types</option></select></label>
-            <label class="filter-field"><span>Leads</span><select id="leads" name="leads"><option value="">All leads</option></select></label>
-            <label class="filter-field"><span>Branch</span><select id="branch" name="branch"><option value="">All branches</option></select></label>
-            <label class="filter-field"><span>Other Tag</span><select id="otherTag" name="other_tag"><option value="">All other tags</option></select></label>
-            <label class="filter-field"><span>Channel</span><select id="channel" name="channel"><option value="">All channels</option></select></label>
-            <label class="filter-field"><span>From date</span><input id="dateFrom" name="from" type="date"></label>
-            <label class="filter-field"><span>To date</span><input id="dateTo" name="to" type="date"></label>
+            <label class="filter-field" data-filter-field="agent"><span>Agent</span><select id="agent" name="agent"><option value="">All agents</option></select></label>
+            <label class="filter-field" data-filter-field="stage"><span>Stage</span><select id="stage" name="stage"><option value="">All stages</option><option value="untagged">Untagged</option><option value="baru">Baru</option><option value="konsultasi">Konsultasi</option><option value="closing">Closing</option></select></label>
+            <label class="filter-field" data-filter-field="category"><span>Category</span><select id="category" name="category"><option value="">All categories</option></select></label>
+            <label class="filter-field" data-filter-field="lead_type"><span>Tipe Leads</span><select id="leadType" name="lead_type"><option value="">All lead types</option></select></label>
+            <label class="filter-field" data-filter-field="leads"><span>Leads</span><select id="leads" name="leads"><option value="">All leads</option></select></label>
+            <label class="filter-field" data-filter-field="branch"><span>Branch</span><select id="branch" name="branch"><option value="">All branches</option></select></label>
+            <label class="filter-field" data-filter-field="other_tag"><span>Other Tag</span><select id="otherTag" name="other_tag"><option value="">All other tags</option></select></label>
+            <label class="filter-field" data-filter-field="channel"><span>Channel</span><select id="channel" name="channel"><option value="">All channels</option></select></label>
+            <label class="filter-field" data-filter-field="from"><span>From date</span><input id="dateFrom" name="from" type="date"></label>
+            <label class="filter-field" data-filter-field="to"><span>To date</span><input id="dateTo" name="to" type="date"></label>
           </div>
           <div class="filter-panel-foot">
             <button class="btn btn-small" type="button" data-clear-filters>Reset filters</button>
             <button class="btn btn-small btn-primary" id="filterDone" type="button">Done</button>
           </div>
         </div>
+      </div>
+    </header>
+
+    <main class="workspace" id="workspace">
+      <section class="kpi-row" id="kpiRow" aria-label="Pipeline summary" hidden></section>
+
+      <div class="toolbar" id="filterToolbar" hidden>
+        <div class="filter-chips" id="filterChips"></div>
+        <button class="pill-btn filter-clear" id="clearFilters" type="button" data-clear-filters hidden>Clear all</button>
       </div>
 
       <div class="view-meta" id="viewMeta" role="status" aria-live="polite"></div>
@@ -153,6 +149,6 @@
   <div class="dialog-body" id="detailBody"></div>
 </dialog>
 
-<script src="/app.js?v=35" defer></script>
+<script src="/app.js?v=37" defer></script>
 </body>
 </html>

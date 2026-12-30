@@ -920,6 +920,12 @@ function cleanAgentName(raw) {
 
 async function getOverview(query = {}) {
   const f = buildFilters(query);
+  if (query.agent) {
+    const p = `$${f.params.length + 1}`;
+    f.params.push(String(query.agent).trim());
+    const cond = `last_message_sender_type IN ('agent', 'admin') AND regexp_replace(COALESCE(last_message_sender, ''), '^[^_]{1,15}_', '') = ${p}`;
+    f.sql = f.sql ? `${f.sql} AND ${cond}` : `WHERE ${cond}`;
+  }
   const where = (extra) => (f.sql ? `${f.sql} AND ${extra}` : `WHERE ${extra}`);
   const convRes = await pool.query(`
     SELECT COUNT(*)::int AS total_rooms,
