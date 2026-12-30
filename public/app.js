@@ -651,6 +651,7 @@ const VIEW_META = {
 };
 
 function setView(view) {
+  if (view === 'pipeline') view = 'kanban';
   if (!VIEW_META[view] || state.view === view) return;
   state.view = view;
   const navKey = view === 'leads' ? 'leads' : 'pipeline';
