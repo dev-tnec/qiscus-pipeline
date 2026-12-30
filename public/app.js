@@ -26,6 +26,7 @@ const state = {
   detailData: null,
   dragRoom: null,
   suppressClick: false,
+  mobileStage: 'untagged',
   overview: { data: null, loading: false, error: null, requestId: 0 },
   db: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
   leads: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
@@ -556,13 +557,22 @@ function renderKanban() {
   const d = state.data;
   if (!d) return;
   els.viewRoot.setAttribute('aria-labelledby', 'tab-kanban');
+  const activeStage = STAGES.some((s) => s.key === state.mobileStage) ? state.mobileStage : 'untagged';
+  const stageTabs = STAGES.map((stage) => {
+    const count = d.stageCounts?.[stage.key] || 0;
+    const active = stage.key === activeStage;
+    return `<button class="stage-tab${active ? ' is-active' : ''}" type="button" role="tab" aria-selected="${active}" data-mobile-stage="${stage.key}">
+      <span class="stage-tab-label"><span class="stage-dot" data-stage="${stage.key}" aria-hidden="true"></span>${escapeHtml(stage.label)}</span>
+      <span class="stage-tab-count">${formatNumber(count)}</span>
+    </button>`;
+  }).join('');
   const board = STAGES.map((stage) => {
     const cards = d.cards?.[stage.key] || [];
     const count = d.stageCounts?.[stage.key] || 0;
     const cardsHtml = cards.length
       ? cards.map(renderCard).join('')
       : '<p class="col-empty">No chats here. Drop a card to move it into this stage.</p>';
-    return `<section class="board-col" data-stage="${stage.key}" aria-label="${escapeHtml(stage.label)} stage">
+    return `<section class="board-col${stage.key === activeStage ? ' is-mobile-active' : ''}" data-stage="${stage.key}" aria-label="${escapeHtml(stage.label)} stage">
       <header class="col-head">
         <h2 class="col-title"><span class="stage-dot" data-stage="${stage.key}" aria-hidden="true"></span>${escapeHtml(stage.label)}</h2>
         <span class="col-count">${formatNumber(count)}</span>
@@ -571,7 +581,10 @@ function renderKanban() {
       <div class="col-cards">${cardsHtml}</div>
     </section>`;
   }).join('');
-  els.viewRoot.innerHTML = `<div class="board" id="board">${board}</div>`;
+  els.viewRoot.innerHTML = `<div class="board-wrap">
+    <div class="stage-tabs" role="tablist" aria-label="Pipeline stages">${stageTabs}</div>
+    <div class="board" id="board">${board}</div>
+  </div>`;
   if (els.viewCount) els.viewCount.textContent = `${formatNumber(d.filteredTotal)} rooms`;
   renderMeta('Drag cards between columns or use the stage menu. Click a card to open it. Each column shows the 50 most recent.');
 }
@@ -1167,6 +1180,12 @@ els.viewRoot.addEventListener('click', (e) => {
     if (nav === 'today') state.cal.month = jakartaMonth();
     else state.cal.month = shiftMonth(state.cal.month, nav === 'next' ? 1 : -1);
     loadCalendar();
+    return;
+  }
+  const stageTab = e.target.closest('[data-mobile-stage]');
+  if (stageTab) {
+    state.mobileStage = stageTab.dataset.mobileStage;
+    renderKanban();
     return;
   }
   if (e.target.closest('select, button, a, input, label')) return;

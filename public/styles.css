@@ -308,7 +308,15 @@ html[data-theme="dark"] .status-pill[data-state="reconnecting"]{border-color:#5A
 
 .view-root{flex:1;min-height:0;min-width:0;overflow:hidden;background:transparent}
 
-.board{display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));gap:12px;height:100%;min-height:0;overflow-x:auto;overflow-y:hidden;padding-bottom:2px}
+.board-wrap{height:100%;min-height:0;display:flex;flex-direction:column;gap:10px}
+.stage-tabs{display:none}
+.stage-tab{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink-soft);font-size:12px;font-weight:600;box-shadow:var(--shadow-card)}
+.stage-tab-label{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stage-tab-label .stage-dot{width:8px;height:8px;border-radius:50%}
+.stage-tab-count{font-size:11px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums;flex-shrink:0}
+.stage-tab.is-active{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-ink)}
+.stage-tab.is-active .stage-tab-count{color:var(--brand-ink)}
+.board{display:grid;grid-template-columns:repeat(4,minmax(250px,1fr));gap:12px;flex:1;min-height:0;overflow-x:auto;overflow-y:hidden;padding-bottom:2px}
 .board-col{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--shadow-card);overflow:hidden}
 .col-head{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;padding:0 14px;background:transparent;border:0}
 .col-title{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;letter-spacing:-.005em;color:var(--ink)}
@@ -460,13 +468,18 @@ dialog::backdrop{background:rgba(17,24,39,.55)}
   .workspace{flex:none;min-height:0;padding:0 14px 16px}
   .view-root{overflow:visible}
   .overview-view{height:auto;overflow:visible;padding-bottom:0}
-  .board{height:calc(100dvh - 330px);min-height:320px}
-  .db-view{height:calc(100dvh - 330px);min-height:320px}
+  .board-wrap{height:auto;min-height:0}
+  .stage-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex-shrink:0}
+  .board{display:block;height:calc(100dvh - 440px);min-height:340px;overflow:visible;padding-bottom:0}
+  .board-col{display:none}
+  .board-col.is-mobile-active{display:flex;height:100%}
+  .db-view{height:auto;min-height:0}
   .cal-view{height:auto;overflow:visible;padding:12px 14px 18px}
   .cal-scroll{overflow-x:auto;overflow-y:visible}
   .cal-grid{height:auto;min-width:720px}
   .cal-day{min-height:88px}
   .table-wrap{overflow:auto}
+  .db-view .table-wrap{flex:none;overflow-x:auto;overflow-y:visible}
   .pager{padding:8px 14px}
 }
 @media (max-width:640px){
@@ -496,9 +509,11 @@ dialog::backdrop{background:rgba(17,24,39,.55)}
   .lead-name,.lead-sub{max-width:150px}
   .leads-view th:nth-child(3),.leads-view td:nth-child(3),.leads-view th:nth-child(4),.leads-view td:nth-child(4),.leads-view th:nth-child(5),.leads-view td:nth-child(5){display:none}
   .leads-view .lead-name,.leads-view .lead-sub{max-width:110px}
+  .db-view:not(.leads-view) th:nth-child(3),.db-view:not(.leads-view) td:nth-child(3),.db-view:not(.leads-view) th:nth-child(5),.db-view:not(.leads-view) td:nth-child(5),.db-view:not(.leads-view) th:nth-child(6),.db-view:not(.leads-view) td:nth-child(6),.db-view:not(.leads-view) th:nth-child(7),.db-view:not(.leads-view) td:nth-child(7){display:none}
+  .db-view:not(.leads-view) td:nth-child(2){max-width:130px;overflow:hidden;text-overflow:ellipsis}
   .toolbar-right{width:100%;justify-content:space-between}
-  .board{grid-template-columns:repeat(4,minmax(252px,1fr));height:calc(100dvh - 430px);min-height:320px}
-  .db-view{height:calc(100dvh - 430px);min-height:320px}
+  .stage-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .board{height:calc(100dvh - 520px);min-height:340px}
   .cal-view{padding:10px 12px 16px}
   .cal-grid{min-width:640px}
   .cal-day{min-height:84px;padding:4px}
