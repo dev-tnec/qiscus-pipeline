@@ -51,9 +51,9 @@ const els = {
   liveCard: document.getElementById('liveCard'),
   liveText: document.getElementById('liveText'),
   liveSub: document.getElementById('liveSub'),
-  resolvedShare: document.getElementById('resolvedShare'),
-  resolvedCount: document.getElementById('resolvedCount'),
-  activeCount: document.getElementById('activeCount'),
+  closingShare: document.getElementById('closingShare'),
+  closingCount: document.getElementById('closingCount'),
+  taggedCount: document.getElementById('taggedCount'),
   stageBar: document.getElementById('stageBar'),
   q: document.getElementById('q'),
   agent: document.getElementById('agent'),
@@ -358,33 +358,31 @@ function renderChrome() {
   const d = state.data;
   if (!d) return;
   const counts = d.stageCounts || {};
-  const filtered = d.filteredTotal || 0;
-  const totalAll = d.total || filtered;
-  const resolved = d.resolvedCount ?? 0;
-  const active = Math.max(0, totalAll - resolved);
-  const share = totalAll ? Math.round((resolved / totalAll) * 100) : 0;
+  const total = d.filteredTotal || 0;
+  const untagged = counts.untagged || 0;
+  const closing = counts.closing || 0;
+  const tagged = Math.max(0, total - untagged);
+  const shareOf = (n) => (total ? Math.round((n / total) * 100) : 0);
+  const closingShare = shareOf(closing);
 
   els.sideStages.innerHTML = STAGES.map((stage) => `<div class="side-stage">
     <span class="side-stage-label"><span class="stage-dot" data-stage="${stage.key}" aria-hidden="true"></span>${escapeHtml(stage.label)}</span>
     <span class="side-stage-count">${formatNumber(counts[stage.key] || 0)}</span>
   </div>`).join('');
 
-  els.resolvedShare.textContent = `${share}%`;
-  els.resolvedCount.textContent = formatNumber(resolved);
-  els.activeCount.textContent = formatNumber(active);
+  els.closingShare.textContent = `${closingShare}%`;
+  els.closingCount.textContent = formatNumber(closing);
+  els.taggedCount.textContent = formatNumber(tagged);
   const ticks = STAGES.filter((s) => (counts[s.key] || 0) > 0)
     .map((s) => `<span style="flex:${counts[s.key]} 1 0;background:var(--stage-${s.key})" title="${escapeHtml(s.label)}: ${formatNumber(counts[s.key])}"></span>`)
     .join('');
   els.stageBar.innerHTML = ticks || '<span style="flex:1;background:var(--sidebar-line)"></span>';
 
-  const syncSub = d.lastSync ? formatDateTime(d.lastSync) : 'Waiting for first sync';
-  const untagged = d.untaggedCount || 0;
-  const tagged = Math.max(0, filtered - untagged);
   const kpis = [
-    { label: 'Total conversations', value: formatNumber(d.total), sub: untagged ? `${formatNumber(untagged)} untagged` : 'Synced live from Qiscus', tone: 'teal', seed: 1 },
-    { label: 'Active pipeline', value: formatNumber(tagged), sub: 'Tagged across three stages', tone: 'blue', seed: 2 },
-    { label: 'Resolved', value: formatNumber(resolved), sub: `${share}% of all conversations`, tone: 'orange', seed: 3 },
-    { label: 'Last sync', value: d.lastSync ? timeAgo(d.lastSync) : 'Pending', sub: syncSub, tone: 'purple', seed: 4 },
+    { label: 'Total conversations', value: formatNumber(total), sub: `${formatNumber(untagged)} untagged`, tone: 'teal', seed: 1 },
+    { label: 'Baru', value: formatNumber(counts.baru || 0), sub: `${shareOf(counts.baru || 0)}% of conversations`, tone: 'blue', seed: 2 },
+    { label: 'Konsultasi', value: formatNumber(counts.konsultasi || 0), sub: `${shareOf(counts.konsultasi || 0)}% of conversations`, tone: 'orange', seed: 3 },
+    { label: 'Closing', value: formatNumber(closing), sub: `${closingShare}% of conversations`, tone: 'purple', seed: 4 },
   ];
   els.kpiRow.innerHTML = kpis.map(kpiCard).join('');
 
@@ -392,7 +390,7 @@ function renderChrome() {
     const err = String(d.lastError || '');
     els.liveSub.textContent = err
       ? (/429|rate limit/i.test(err) ? 'Qiscus rate limited, retry scheduled' : err)
-      : 'Polling unresolved rooms every 60s';
+      : 'Polling Qiscus rooms every 60s';
   }
 
   const fill = (el, options, current, placeholder) => {
@@ -460,9 +458,8 @@ function renderOverview() {
   const stages = o.stages || {};
   const channels = Array.isArray(o.channels) ? o.channels : [];
   const totalRooms = summary.total_rooms || 0;
-  const resolved = summary.resolved || 0;
   const waiting = summary.waiting || 0;
-  const resolvedShare = totalRooms ? Math.round((resolved / totalRooms) * 100) : 0;
+  const closing = stages.closing || 0;
   const handledTotal = summary.handledTotal || 0;
   const maxHandled = Math.max(1, ...agents.map((a) => a.handled || 0));
 
@@ -470,14 +467,14 @@ function renderOverview() {
     { label: 'Total leads', value: formatNumber(summary.total_leads), sub: `${formatNumber(totalRooms)} conversations`, tone: 'teal', seed: 1 },
     { label: 'Handled rooms', value: formatNumber(handledTotal), sub: `${formatNumber(agents.length)} active agents`, tone: 'blue', seed: 2 },
     { label: 'Avg reply time', value: formatDuration(summary.avgLagSec), sub: `${formatNumber(summary.lagSamples || 0)} reply samples`, tone: 'orange', seed: 3 },
-    { label: 'Waiting now', value: formatNumber(waiting), sub: `${formatNumber(resolved)} resolved, ${resolvedShare}%`, tone: 'purple', seed: 4 },
+    { label: 'Waiting now', value: formatNumber(waiting), sub: `${formatNumber(closing)} in closing stage`, tone: 'purple', seed: 4 },
   ];
 
   const agentRows = agents.length
     ? agents.map((a) => {
       const name = a.name || a.agent || 'Unknown agent';
       const handled = a.handled || 0;
-      const active = Math.max(0, handled - (a.resolved || 0));
+      const active = Math.max(0, handled - (a.closing || 0));
       const width = Math.round((handled / maxHandled) * 100);
       return `<tr class="ov-agent-row">
         <td>
@@ -1038,7 +1035,6 @@ function renderDetail(data, statusText = '') {
       <div><dt>Channel</dt><dd>${escapeHtml(channelLabel(c))}</dd></div>
       <div><dt>Category</dt><dd>${escapeHtml(c.category || 'General')}</dd></div>
       <div><dt>Waiting</dt><dd>${c.is_waiting ? 'Yes' : 'No'}</dd></div>
-      <div><dt>Resolved</dt><dd>${c.is_resolved ? 'Yes' : 'No'}</dd></div>
       <div><dt>Agent replied</dt><dd>${c.is_agent_replied ? 'Yes' : 'No'}</dd></div>
       <div><dt>Last activity</dt><dd>${escapeHtml(formatDateTime(c.last_message_at || c.updated_at))}</dd></div>
       <div><dt>Last customer message</dt><dd>${escapeHtml(c.last_customer_message || 'None stored')}</dd></div>
