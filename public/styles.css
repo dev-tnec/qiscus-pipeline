@@ -456,6 +456,8 @@ dialog::backdrop{background:rgba(17,24,39,.55)}
   .filter-panel{left:0;width:calc(100vw - 24px);padding:14px}
   .filter-grid{grid-template-columns:1fr}
   .lead-name,.lead-sub{max-width:150px}
+  .leads-view th:nth-child(3),.leads-view td:nth-child(3),.leads-view th:nth-child(4),.leads-view td:nth-child(4),.leads-view th:nth-child(5),.leads-view td:nth-child(5){display:none}
+  .leads-view .lead-name,.leads-view .lead-sub{max-width:110px}
   .toolbar-right{width:100%;justify-content:space-between}
   .board{grid-template-columns:repeat(4,minmax(252px,1fr));height:calc(100dvh - 430px);min-height:320px}
   .db-view{height:calc(100dvh - 430px);min-height:320px}
