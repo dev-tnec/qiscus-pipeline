@@ -171,6 +171,7 @@ async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_conversations_category ON conversations (category);
     CREATE INDEX IF NOT EXISTS idx_conversations_last_message_at ON conversations (last_message_at DESC NULLS LAST);
     CREATE INDEX IF NOT EXISTS idx_conversations_tags ON conversations USING GIN (tags);
+    CREATE INDEX IF NOT EXISTS idx_conversations_lead_key ON conversations ((COALESCE(NULLIF(user_id, ''), NULLIF(customer_name, ''), room_id)));
 
     CREATE TABLE IF NOT EXISTS messages (
       id BIGSERIAL PRIMARY KEY,
@@ -911,6 +912,39 @@ async function listConversations(query) {
   return { items: rows.rows, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
 }
 
+async function listLeads(query) {
+  const f = buildFilters(query);
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 50));
+  const leadKey = `COALESCE(NULLIF(user_id, ''), NULLIF(customer_name, ''), room_id)`;
+  const totalRes = await pool.query(`SELECT COUNT(DISTINCT ${leadKey})::int AS n FROM conversations ${f.sql}`, f.params);
+  const total = totalRes.rows[0]?.n || 0;
+  const offset = (page - 1) * limit;
+  const rows = await pool.query(`
+    SELECT
+      ${leadKey} AS lead_key,
+      COUNT(*)::int AS room_count,
+      MAX(COALESCE(last_message_at, updated_at)) AS last_activity,
+      (ARRAY_AGG(customer_name ORDER BY COALESCE(last_message_at, updated_at) DESC NULLS LAST, room_id DESC))[1] AS customer_name,
+      (ARRAY_AGG(user_id ORDER BY COALESCE(last_message_at, updated_at) DESC NULLS LAST, room_id DESC))[1] AS user_id,
+      (ARRAY_AGG(room_id ORDER BY COALESCE(last_message_at, updated_at) DESC NULLS LAST, room_id DESC))[1] AS room_id,
+      (ARRAY_AGG(COALESCE(channel_name, CASE WHEN source = 'wa' THEN 'WhatsApp' ELSE 'Unknown channel' END) ORDER BY COALESCE(last_message_at, updated_at) DESC NULLS LAST, room_id DESC))[1] AS channel,
+      (ARRAY_AGG(category ORDER BY COALESCE(last_message_at, updated_at) DESC NULLS LAST, room_id DESC))[1] AS category,
+      jsonb_agg(tags) AS tag_lists,
+      CASE MAX(CASE stage WHEN 'closing' THEN 3 WHEN 'konsultasi' THEN 2 WHEN 'baru' THEN 1 ELSE 0 END)
+        WHEN 3 THEN 'closing' WHEN 2 THEN 'konsultasi' WHEN 1 THEN 'baru' ELSE 'untagged' END AS stage
+    FROM conversations ${f.sql}
+    GROUP BY ${leadKey}
+    ORDER BY last_activity DESC NULLS LAST, lead_key DESC
+    LIMIT $${f.params.length + 1} OFFSET $${f.params.length + 2}
+  `, [...f.params, limit, offset]);
+  const items = rows.rows.map((row) => {
+    const { tag_lists: tagLists, ...rest } = row;
+    return { ...rest, tags: mergeTags(...(tagLists || []).map((list) => (Array.isArray(list) ? list : []))) };
+  });
+  return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+}
+
 async function getCalendar(query) {
   const month = /^\d{4}-\d{2}$/.test(String(query.month || '')) ? String(query.month) : new Date().toISOString().slice(0, 7);
   const [year, monthIndex] = month.split('-').map(Number);
@@ -1077,6 +1111,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/conversations' && req.method === 'GET') {
       const data = await listConversations(Object.fromEntries(url.searchParams.entries()));
+      return sendJson(res, 200, data);
+    }
+    if (url.pathname === '/api/leads' && req.method === 'GET') {
+      const data = await listLeads(Object.fromEntries(url.searchParams.entries()));
       return sendJson(res, 200, data);
     }
     if (url.pathname === '/api/calendar' && req.method === 'GET') {

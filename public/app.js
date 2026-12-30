@@ -27,6 +27,7 @@ const state = {
   dragRoom: null,
   suppressClick: false,
   db: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
+  leads: { page: 1, limit: 50, items: [], total: 0, pages: 1, loading: false, error: null, requestId: 0 },
   cal: { month: jakartaMonth(), data: null, loading: false, error: null, requestId: 0 },
 };
 
@@ -50,7 +51,15 @@ const els = {
   channel: document.getElementById('channel'),
   dateFrom: document.getElementById('dateFrom'),
   dateTo: document.getElementById('dateTo'),
-  clearFilters: document.getElementById('clearFilters'),
+  clearFilterBtns: [...document.querySelectorAll('[data-clear-filters]')],
+  filterToggle: document.getElementById('filterToggle'),
+  filterPanel: document.getElementById('filterPanel'),
+  filterChips: document.getElementById('filterChips'),
+  filterCount: document.getElementById('filterCount'),
+  filterClose: document.getElementById('filterClose'),
+  filterDone: document.getElementById('filterDone'),
+  pageTitle: document.getElementById('pageTitle'),
+  pageSub: document.getElementById('pageSub'),
   kpiRow: document.getElementById('kpiRow'),
   viewCount: document.getElementById('viewCount'),
   syncPill: document.getElementById('syncPill'),
@@ -160,6 +169,48 @@ function filtersQuery() {
     if (v) p.set(k, v);
   }
   return p;
+}
+
+const FILTER_LABELS = { category: 'Category', lead_type: 'Tipe Leads', leads: 'Leads', branch: 'Branch', other_tag: 'Other Tag', channel: 'Channel' };
+
+function syncFilterControls() {
+  els.q.value = state.filters.q || '';
+  els.category.value = state.filters.category || '';
+  els.leadType.value = state.filters.lead_type || '';
+  els.leads.value = state.filters.leads || '';
+  els.branch.value = state.filters.branch || '';
+  els.otherTag.value = state.filters.other_tag || '';
+  els.channel.value = state.filters.channel || '';
+  els.dateFrom.value = state.filters.from || '';
+  els.dateTo.value = state.filters.to || '';
+}
+
+function renderFilterChips() {
+  const chips = [];
+  for (const [key, label] of Object.entries(FILTER_LABELS)) {
+    const value = state.filters[key];
+    if (value) chips.push({ key, text: `${label}: ${value}` });
+  }
+  if (state.filters.from || state.filters.to) {
+    const range = [state.filters.from || '...', state.filters.to || '...'].join(' to ');
+    chips.push({ key: 'date', text: `Date: ${range}` });
+  }
+  els.filterChips.innerHTML = chips.map((c) => `<button class="filter-chip" type="button" data-remove-filter="${c.key}">${escapeHtml(c.text)} <span class="filter-chip-x" aria-hidden="true">x</span></button>`).join('');
+  els.filterCount.hidden = !chips.length;
+  els.filterCount.textContent = String(chips.length);
+  els.clearFilterBtns.forEach((btn) => { btn.hidden = !chips.length; });
+}
+
+function removeFilter(key) {
+  if (key === 'date') {
+    state.filters.from = '';
+    state.filters.to = '';
+  } else if (key in state.filters) {
+    state.filters[key] = '';
+  }
+  syncFilterControls();
+  renderFilterChips();
+  refreshFilters();
 }
 
 async function fetchJson(url, options) {
@@ -429,6 +480,80 @@ function renderDatabase() {
   renderMeta('Change the stage menu in any row to move that conversation.');
 }
 
+async function loadLeads() {
+  const id = ++state.leads.requestId;
+  state.leads.loading = true;
+  if (!state.leads.items.length) {
+    els.viewRoot.innerHTML = '<p class="view-loading">Loading leads...</p>';
+  }
+  try {
+    const p = filtersQuery();
+    p.set('page', state.leads.page);
+    p.set('limit', state.leads.limit);
+    const data = await fetchJson('/api/leads?' + p.toString());
+    if (id !== state.leads.requestId) return;
+    state.leads = { ...state.leads, items: data.items || [], total: data.total || 0, pages: data.pages || 1, page: data.page || 1, loading: false, error: null };
+    renderLeads();
+  } catch (err) {
+    if (id !== state.leads.requestId) return;
+    state.leads.loading = false;
+    state.leads.error = err.message;
+    els.viewRoot.innerHTML = `<div class="view-error">Could not load leads. ${escapeHtml(err.message)}<br><button class="btn btn-small" type="button" data-retry-leads>Retry</button></div>`;
+  }
+}
+
+function renderLeads() {
+  const leads = state.leads;
+  els.viewRoot.setAttribute('aria-labelledby', 'tab-leads');
+  if (!leads.items.length) {
+    els.viewRoot.innerHTML = '<p class="empty">No leads match these filters.</p>';
+    return;
+  }
+  const rows = leads.items.map((c) => {
+    const name = c.customer_name || 'Unknown customer';
+    const stage = STAGES.find((s) => s.key === c.stage) || STAGES[0];
+    const tags = Array.isArray(c.tags) ? c.tags : [];
+    const chips = `<span class="chip chip-category" data-cat="${escapeHtml(c.category || 'General')}">${escapeHtml(c.category || 'General')}</span>` + tags.map((t) => `<span class="chip chip-tag">${escapeHtml(t)}</span>`).join('');
+    return `<tr class="db-row lead-row" data-room="${escapeHtml(c.room_id)}">
+      <td>
+        <div class="lead-cell">
+          <span class="deal-avatar ${avatarClass(name)}" aria-hidden="true">${escapeHtml(initialsOf(name))}</span>
+          <div class="lead-text">
+            <p class="lead-name">${escapeHtml(name)}</p>
+            <p class="lead-sub">${escapeHtml(c.user_id || ('#' + c.room_id))}</p>
+          </div>
+        </div>
+      </td>
+      <td><span class="stage-badge"><span class="stage-dot" data-stage="${escapeHtml(c.stage)}" aria-hidden="true"></span>${escapeHtml(stage.label)}</span></td>
+      <td><div class="db-tags">${chips}</div></td>
+      <td>${escapeHtml(c.channel || 'Unknown channel')}</td>
+      <td>${formatNumber(c.room_count)}</td>
+      <td>${escapeHtml(formatShortDateTime(c.last_activity))}</td>
+    </tr>`;
+  }).join('');
+  const start = (leads.page - 1) * leads.limit + 1;
+  const end = Math.min(leads.total, leads.page * leads.limit);
+  els.viewRoot.innerHTML = `
+    <div class="db-view leads-view">
+      <div class="table-wrap" role="region" aria-label="Leads list" tabindex="0">
+        <table>
+          <caption class="sr-only">Leads and customers</caption>
+          <thead>
+            <tr><th>Lead</th><th>Stage</th><th>Tags</th><th>Channel</th><th>Rooms</th><th>Activity</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span>Showing ${formatNumber(start)} to ${formatNumber(end)} of ${formatNumber(leads.total)} leads. Page ${leads.page} of ${leads.pages}.</span>
+        <span>
+          <button class="btn btn-small" type="button" data-leads-page="prev"${leads.page <= 1 ? ' disabled' : ''}>Previous</button>
+          <button class="btn btn-small" type="button" data-leads-page="next"${leads.page >= leads.pages ? ' disabled' : ''}>Next</button>
+        </span>
+      </div>
+    </div>`;
+}
+
 async function loadCalendar() {
   const id = ++state.cal.requestId;
   state.cal.loading = true;
@@ -517,8 +642,15 @@ function renderCalendar() {
   renderMeta('Grouped by last activity date in Asia/Jakarta. Each day shows up to 2 chats.');
 }
 
+const VIEW_META = {
+  kanban: { title: 'Pipeline', sub: 'Qiscus conversations across every channel, sorted by recent activity' },
+  leads: { title: 'Leads', sub: 'All leads and customers with stage tags, channels, and recent activity' },
+  database: { title: 'Database', sub: 'Every Qiscus conversation with filters and stage controls' },
+  calendar: { title: 'Calendar', sub: 'Conversation activity by day in Asia/Jakarta' },
+};
+
 function setView(view) {
-  if (!['kanban', 'database', 'calendar'].includes(view) || state.view === view) return;
+  if (!VIEW_META[view] || state.view === view) return;
   state.view = view;
   els.sideLinks.forEach((link) => {
     const active = link.dataset.viewLink === view;
@@ -531,8 +663,13 @@ function setView(view) {
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
+  const meta = VIEW_META[view];
+  if (els.pageTitle) els.pageTitle.textContent = meta.title;
+  if (els.pageSub) els.pageSub.textContent = meta.sub;
+  if (els.kpiRow) els.kpiRow.hidden = view === 'leads';
   els.viewRoot.setAttribute('aria-labelledby', 'tab-' + view);
-  if (!state.data) return;
+  if (view === 'leads') { loadLeads(); return; }
+  if (!state.data) { loadDashboard(); return; }
   if (view === 'kanban') renderKanban();
   else if (view === 'database') loadDatabase();
   else if (view === 'calendar') loadCalendar();
@@ -700,26 +837,30 @@ function renderDetail(data, statusText = '') {
     </section>`;
 }
 
+function closeFilterPanel() {
+  els.filterPanel.hidden = true;
+  els.filterToggle.setAttribute('aria-expanded', 'false');
+}
+
 function clearFilters() {
   state.filters = { q: '', category: '', lead_type: '', leads: '', branch: '', other_tag: '', channel: '', from: '', to: '' };
   state.db.page = 1;
   state.db.items = [];
-  els.q.value = '';
-  els.category.value = '';
-  els.leadType.value = '';
-  els.leads.value = '';
-  els.branch.value = '';
-  els.otherTag.value = '';
-  els.channel.value = '';
-  els.dateFrom.value = '';
-  els.dateTo.value = '';
-  loadDashboard();
+  state.leads.page = 1;
+  state.leads.items = [];
+  syncFilterControls();
+  renderFilterChips();
+  closeFilterPanel();
+  refreshFilters();
 }
 
 function refreshFilters() {
   state.db.page = 1;
   state.db.items = [];
-  loadDashboard();
+  state.leads.page = 1;
+  state.leads.items = [];
+  if (state.view === 'leads') loadLeads();
+  else loadDashboard();
 }
 
 let searchTimer = null;
@@ -730,15 +871,43 @@ els.q.addEventListener('input', () => {
     refreshFilters();
   }, 320);
 });
-els.category.addEventListener('change', () => { state.filters.category = els.category.value; refreshFilters(); });
-els.leadType.addEventListener('change', () => { state.filters.lead_type = els.leadType.value; refreshFilters(); });
-els.leads.addEventListener('change', () => { state.filters.leads = els.leads.value; refreshFilters(); });
-els.branch.addEventListener('change', () => { state.filters.branch = els.branch.value; refreshFilters(); });
-els.otherTag.addEventListener('change', () => { state.filters.other_tag = els.otherTag.value; refreshFilters(); });
-els.channel.addEventListener('change', () => { state.filters.channel = els.channel.value; refreshFilters(); });
-els.dateFrom.addEventListener('change', () => { state.filters.from = els.dateFrom.value; refreshFilters(); });
-els.dateTo.addEventListener('change', () => { state.filters.to = els.dateTo.value; refreshFilters(); });
-els.clearFilters.addEventListener('click', clearFilters);
+const bindFilterSelect = (el, key) => el.addEventListener('change', () => {
+  state.filters[key] = el.value;
+  renderFilterChips();
+  refreshFilters();
+});
+bindFilterSelect(els.category, 'category');
+bindFilterSelect(els.leadType, 'lead_type');
+bindFilterSelect(els.leads, 'leads');
+bindFilterSelect(els.branch, 'branch');
+bindFilterSelect(els.otherTag, 'other_tag');
+bindFilterSelect(els.channel, 'channel');
+bindFilterSelect(els.dateFrom, 'from');
+bindFilterSelect(els.dateTo, 'to');
+els.clearFilterBtns.forEach((btn) => btn.addEventListener('click', clearFilters));
+els.filterToggle.addEventListener('click', () => {
+  if (els.filterPanel.hidden) {
+    els.filterPanel.hidden = false;
+    els.filterToggle.setAttribute('aria-expanded', 'true');
+  } else {
+    closeFilterPanel();
+  }
+});
+els.filterClose.addEventListener('click', closeFilterPanel);
+els.filterDone.addEventListener('click', closeFilterPanel);
+els.filterChips.addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-remove-filter]');
+  if (chip) removeFilter(chip.dataset.removeFilter);
+});
+document.addEventListener('click', (e) => {
+  if (els.filterPanel.hidden) return;
+  if (els.filterPanel.contains(e.target) || els.filterToggle.contains(e.target)) return;
+  closeFilterPanel();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.filterPanel.hidden) closeFilterPanel();
+});
+renderFilterChips();
 
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -777,6 +946,13 @@ els.viewRoot.addEventListener('click', (e) => {
     loadDatabase();
     return;
   }
+  const leadPageBtn = e.target.closest('[data-leads-page]');
+  if (leadPageBtn && !leadPageBtn.disabled) {
+    const dir = leadPageBtn.dataset.leadsPage === 'next' ? 1 : -1;
+    state.leads.page = Math.max(1, Math.min(state.leads.pages, state.leads.page + dir));
+    loadLeads();
+    return;
+  }
   const navBtn = e.target.closest('[data-cal-nav]');
   if (navBtn) {
     const nav = navBtn.dataset.calNav;
@@ -787,6 +963,7 @@ els.viewRoot.addEventListener('click', (e) => {
   }
   if (e.target.closest('[data-retry-dashboard]')) { loadDashboard(); return; }
   if (e.target.closest('[data-retry-db]')) { loadDatabase(); return; }
+  if (e.target.closest('[data-retry-leads]')) { loadLeads(); return; }
   if (e.target.closest('[data-retry-cal]')) { loadCalendar(); }
 });
 
@@ -924,11 +1101,16 @@ async function refreshDetailCached() {
   } catch {}
 }
 
+function refreshCurrent() {
+  if (state.view === 'leads') loadLeads();
+  else loadDashboard({ silent: true });
+}
+
 let refreshTimer = null;
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
-    loadDashboard({ silent: true });
+    refreshCurrent();
     refreshDetailCached();
   }, 500);
 }
@@ -936,7 +1118,7 @@ function scheduleRefresh() {
 function connectEvents() {
   if (!('EventSource' in window)) {
     setLive('reconnecting', 'Polling');
-    setInterval(() => loadDashboard({ silent: true }), 30000);
+    setInterval(refreshCurrent, 30000);
     return;
   }
   const es = new EventSource('/api/events');
@@ -945,6 +1127,6 @@ function connectEvents() {
   es.addEventListener('update', scheduleRefresh);
 }
 connectEvents();
-setInterval(() => loadDashboard({ silent: true }), 60000);
+setInterval(refreshCurrent, 60000);
 
 loadDashboard();

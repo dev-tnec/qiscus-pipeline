@@ -6,7 +6,7 @@
 <title>Pipeline | Titik Nol English Course</title>
 <meta name="description" content="Qiscus pipeline management dashboard with Kanban, database, and calendar views.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235B7CFA'/%3E%3Cstop offset='1' stop-color='%234361EE'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M23.7 10.8A9 9 0 1 0 24.5 19.5' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='3.2' fill='white'/%3E%3Ccircle cx='25.5' cy='23.4' r='1.8' fill='%23C9D6FF'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/styles.css?v=27">
+<link rel="stylesheet" href="/styles.css?v=28">
 </head>
 <body>
 <a class="skip-link" href="#workspace">Skip to workspace</a>
@@ -31,24 +31,6 @@
       <label class="sr-only" for="q">Search conversations</label>
       <input id="q" type="search" placeholder="Search" autocomplete="off">
       <span class="kbd-hint" aria-hidden="true">Ctrl K</span>
-    </div>
-
-    <div class="side-section">
-      <p class="side-heading">Main menu</p>
-      <nav class="side-nav" role="tablist" aria-label="Pipeline views">
-        <button class="side-link is-active" id="tab-kanban" type="button" role="tab" aria-selected="true" aria-controls="viewRoot" data-view-link="kanban">
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="3" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="11" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="11" width="6" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-          <span>Pipeline</span>
-        </button>
-        <button class="side-link" id="tab-database" type="button" role="tab" aria-selected="false" aria-controls="viewRoot" data-view-link="database" tabindex="-1">
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 8.5h14M8 8.5V16" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-          <span>Database</span>
-        </button>
-        <button class="side-link" id="tab-calendar" type="button" role="tab" aria-selected="false" aria-controls="viewRoot" data-view-link="calendar" tabindex="-1">
-          <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h14M7 3v4M13 3v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <span>Calendar</span>
-        </button>
-      </nav>
     </div>
 
     <div class="side-section">
@@ -81,24 +63,28 @@
   <div class="main-shell">
     <header class="topbar">
       <div class="topbar-title">
-        <h1>Pipeline</h1>
-        <p class="topbar-sub">Qiscus conversations across every channel, sorted by recent activity</p>
+        <h1 id="pageTitle">Pipeline</h1>
+        <p class="topbar-sub" id="pageSub">Qiscus conversations across every channel, sorted by recent activity</p>
       </div>
       <div class="topbar-actions">
-        <div class="view-switch" role="group" aria-label="Switch view">
-          <button class="view-switch-btn is-active" type="button" data-view-target="kanban" aria-pressed="true">
+        <nav class="view-switch" role="tablist" aria-label="Main navigation">
+          <button class="view-switch-btn is-active" id="tab-kanban" type="button" role="tab" aria-selected="true" aria-controls="viewRoot" data-view-link="kanban">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="4" width="5" height="5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="12" width="5" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="12" width="5" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-            Board
+            Pipeline
           </button>
-          <button class="view-switch-btn" type="button" data-view-target="database" aria-pressed="false">
+          <button class="view-switch-btn" id="tab-leads" type="button" role="tab" aria-selected="false" aria-controls="viewRoot" data-view-link="leads" tabindex="-1">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 16c0-2.8 2.2-5 5-5s5 2.2 5 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M14 6.2a2.6 2.6 0 0 1 0 5M15 16c0-1.8-.7-3.4-1.9-4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            Leads
+          </button>
+          <button class="view-switch-btn" id="tab-database" type="button" role="tab" aria-selected="false" aria-controls="viewRoot" data-view-link="database" tabindex="-1">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 8.5h14M8 8.5V16" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-            List
+            Database
           </button>
-          <button class="view-switch-btn" type="button" data-view-target="calendar" aria-pressed="false">
+          <button class="view-switch-btn" id="tab-calendar" type="button" role="tab" aria-selected="false" aria-controls="viewRoot" data-view-link="calendar" tabindex="-1">
             <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 9h14M7 3v4M13 3v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             Calendar
           </button>
-        </div>
+        </nav>
         <button class="btn btn-outline" id="syncBtn" type="button">
           <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.7-4.2M16 4v3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span id="syncBtnText">Sync now</span>
@@ -110,51 +96,36 @@
       <section class="kpi-row" id="kpiRow" aria-label="Pipeline summary"></section>
 
       <div class="toolbar">
-        <div class="filter-row">
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12l-4.5 5v4l-3 1.5V10z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            <span class="sr-only">Category</span>
-            <select id="category" name="category"><option value="">All categories</option></select>
-          </label>
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 4 9v7h5v-4h2v4h5V9z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" transform="rotate(45 10 10)"/></svg>
-            <span class="sr-only">Tipe Leads</span>
-            <select id="leadType" name="lead_type"><option value="">All lead types</option></select>
-          </label>
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3c2.8 2.4 4 5 4 7.5a4 4 0 0 1-8 0C6 8 7.2 5.4 10 3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            <span class="sr-only">Leads</span>
-            <select id="leads" name="leads"><option value="">All leads</option></select>
-          </label>
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17s5-4.4 5-8.2A5 5 0 0 0 5 8.8C5 12.6 10 17 10 17Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="10" cy="8.8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-            <span class="sr-only">Branch</span>
-            <select id="branch" name="branch"><option value="">All branches</option></select>
-          </label>
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12l-4.5 5v4l-3 1.5V10z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            <span class="sr-only">Other Tag</span>
-            <select id="otherTag" name="other_tag"><option value="">All other tags</option></select>
-          </label>
-          <label class="pill-filter">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12v8H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-            <span class="sr-only">Channel</span>
-            <select id="channel" name="channel"><option value="">All channels</option></select>
-          </label>
-          <label class="pill-filter pill-dates">
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 9h14M7 3v4M13 3v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            <input id="dateFrom" name="from" type="date" aria-label="From date" title="From date">
-            <span class="date-sep" aria-hidden="true">to</span>
-            <input id="dateTo" name="to" type="date" aria-label="To date" title="To date">
-          </label>
-          <button class="pill-btn" id="clearFilters" type="button">Clear filters</button>
+        <div class="filter-bar">
+          <button class="btn btn-outline filter-trigger" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="7" cy="6" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="13" cy="10" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="14" r="1.8" fill="var(--surface)" stroke="currentColor" stroke-width="1.5"/></svg>
+            Filters
+            <span class="filter-count" id="filterCount" hidden>0</span>
+          </button>
+          <div class="filter-chips" id="filterChips"></div>
+          <button class="pill-btn filter-clear" id="clearFilters" type="button" data-clear-filters hidden>Clear all</button>
         </div>
-        <div class="toolbar-right">
-          <span class="view-count" id="viewCount">0 rooms</span>
-          <span class="status-pill" id="syncPill" data-state="connecting">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="syncPillText">Qiscus live</span>
-          </span>
+        <div class="filter-panel" id="filterPanel" hidden>
+          <div class="filter-panel-head">
+            <p class="filter-panel-title">Filter conversations</p>
+            <button class="icon-btn" id="filterClose" type="button" aria-label="Close filters">
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <div class="filter-grid">
+            <label class="filter-field"><span>Category</span><select id="category" name="category"><option value="">All categories</option></select></label>
+            <label class="filter-field"><span>Tipe Leads</span><select id="leadType" name="lead_type"><option value="">All lead types</option></select></label>
+            <label class="filter-field"><span>Leads</span><select id="leads" name="leads"><option value="">All leads</option></select></label>
+            <label class="filter-field"><span>Branch</span><select id="branch" name="branch"><option value="">All branches</option></select></label>
+            <label class="filter-field"><span>Other Tag</span><select id="otherTag" name="other_tag"><option value="">All other tags</option></select></label>
+            <label class="filter-field"><span>Channel</span><select id="channel" name="channel"><option value="">All channels</option></select></label>
+            <label class="filter-field"><span>From date</span><input id="dateFrom" name="from" type="date"></label>
+            <label class="filter-field"><span>To date</span><input id="dateTo" name="to" type="date"></label>
+          </div>
+          <div class="filter-panel-foot">
+            <button class="btn btn-small" type="button" data-clear-filters>Reset filters</button>
+            <button class="btn btn-small btn-primary" id="filterDone" type="button">Done</button>
+          </div>
         </div>
       </div>
 
@@ -175,6 +146,6 @@
   <div class="dialog-body" id="detailBody"></div>
 </dialog>
 
-<script src="/app.js?v=27" defer></script>
+<script src="/app.js?v=28" defer></script>
 </body>
 </html>
